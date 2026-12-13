@@ -12,8 +12,12 @@ Start-FacetTest $exe
 try{
     Move-FacetAwayFromCursor
     Save-FacetView welcome
-    Invoke-FacetAction 'File types'
+    Invoke-FacetAction 'Settings'
     Save-FacetView associations
+    Invoke-FacetAction 'Controls & GPU'
+    Save-FacetView controls
+    Invoke-FacetAction 'File types'
+    Invoke-FacetAction 'Cancel'
 }finally{Stop-FacetTest}
 Start-FacetTest $exe -Models "$results/Spiral vase.stl"
 try{

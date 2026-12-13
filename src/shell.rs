@@ -44,12 +44,14 @@ use winit::{
 
 const SUBCLASS_ID: usize = 0;
 const BORDER: f32 = 10.0;
-pub const TOOLS: f32 = 376.;
+pub const OPEN_LEFT: f32 = 246.;
+pub const SETTINGS_LEFT: f32 = 200.;
 const CORNER: f32 = 18.0;
 
 #[derive(Clone, Copy)]
 struct CaptionState {
     hwnd: HWND,
+    has_model: bool,
     modal_open: bool,
     zoom: f32,
     hovered: bool,
@@ -59,6 +61,7 @@ struct CaptionState {
 impl CaptionState {
     const INITIAL: Self = Self {
         hwnd: std::ptr::null_mut(),
+        has_model: false,
         modal_open: false,
         zoom: 1.0,
         hovered: false,
@@ -133,13 +136,14 @@ unsafe fn arranged(hwnd: HWND) -> bool {
 }
 
 /// Keep hit testing aligned with egui's current zoom and modal input.
-pub fn set_caption_state(modal_open: bool, zoom: f32) {
+pub fn set_caption_state(modal_open: bool, has_model: bool, zoom: f32) {
     CAPTION.with(|cell| {
         let mut state = cell.get();
         if state.hwnd.is_null() {
             return;
         }
         state.modal_open = modal_open;
+        state.has_model = has_model;
         if zoom.is_finite() && zoom > 0.0 {
             state.zoom = zoom;
         }
@@ -165,6 +169,7 @@ pub fn maximize_feedback() -> (bool, bool) {
 
 #[derive(Clone, Copy)]
 struct WindowMetrics {
+    has_model: bool,
     width: i32,
     height: i32,
     dpi: u32,
@@ -220,7 +225,12 @@ fn client_hit(point: POINT, window: WindowMetrics) -> Option<u32> {
         let maximize = from_right > 55.0 && from_right <= 97.0 && window.maximizable;
         return Some(if maximize { HTMAXBUTTON } else { HTCLIENT });
     }
-    if (13.0..53.0).contains(&y) && from_right > 150.0 && from_right <= TOOLS {
+    let tools = if window.has_model {
+        OPEN_LEFT
+    } else {
+        SETTINGS_LEFT
+    };
+    if (13.0..53.0).contains(&y) && from_right > 150.0 && from_right <= tools {
         return Some(HTCLIENT);
     }
     Some(HTCAPTION)
@@ -256,6 +266,7 @@ fn native_hit(hwnd: HWND, lparam: LPARAM, screen_coordinates: bool) -> Option<u3
                 resizable: style & WS_SIZEBOX != 0,
                 maximizable: style & WS_MAXIMIZEBOX != 0,
                 modal_open: state.modal_open,
+                has_model: state.has_model,
             },
         )
     }
@@ -427,6 +438,7 @@ mod tests {
     use super::*;
 
     const DEFAULT: WindowMetrics = WindowMetrics {
+        has_model: false,
         width: 1000,
         height: 680,
         dpi: 96,
@@ -560,13 +572,25 @@ mod tests {
                 ((377, 37), HTCAPTION),
                 ((497, 37), HTCAPTION),
                 ((617, 37), HTCAPTION),
-                ((695, 37), HTCLIENT),
-                ((696, 37), HTCLIENT),
+                ((695, 37), HTCAPTION),
+                ((696, 37), HTCAPTION),
+                ((777, 37), HTCAPTION),
                 ((800, 37), HTCLIENT),
                 ((822, 37), HTCLIENT),
                 ((880, 37), HTCLIENT),
                 ((922, 37), HTMAXBUTTON),
                 ((966, 37), HTCLIENT),
+            ],
+        );
+        assert_hits(
+            WindowMetrics {
+                has_model: true,
+                ..DEFAULT
+            },
+            &[
+                ((695, 37), HTCAPTION),
+                ((777, 37), HTCLIENT),
+                ((820, 37), HTCLIENT),
             ],
         );
         assert_hits(

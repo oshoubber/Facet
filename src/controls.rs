@@ -6,6 +6,7 @@ pub enum Icon {
     Folder,
     File,
     Info,
+    Settings,
     Minus,
     Max,
     Restore,
@@ -73,6 +74,7 @@ pub fn icon(p: &Painter, c: Pos2, kind: Icon, size: f32, color: C) {
             ]);
             path(&[(8., 14.), (11., 17.), (16., 11.)]);
         }
+        Icon::Settings => gear(p, c, size, color, 0.),
         Icon::Info => {
             ring(12., 12., 9.4);
             p.circle_filled(at(12., 7.6), 1.23 * k, color);
@@ -183,6 +185,20 @@ pub fn icon(p: &Painter, c: Pos2, kind: Icon, size: f32, color: C) {
         Icon::Stop => rect(5., 5., 14., 14., 2.),
     }
 }
+fn gear(p: &Painter, center: Pos2, size: f32, color: C, turn: f32) {
+    let scale = size / 24.;
+    let stroke = Stroke::new(1.85 * scale, color);
+    let mut outline = Vec::with_capacity(32);
+    for i in 0..8 {
+        let angle = i as f32 * std::f32::consts::FRAC_PI_4 + turn;
+        for (offset, r) in [(-0.24, 7.8), (-0.14, 10.2), (0.14, 10.2), (0.24, 7.8)] {
+            outline.push(center + Vec2::angled(angle + offset) * (r * scale));
+        }
+    }
+    p.add(Shape::closed_line(outline, stroke));
+    p.circle_stroke(center, 3.15 * scale, stroke);
+}
+
 #[derive(Copy, Clone, PartialEq)]
 pub enum Look {
     Primary,
@@ -223,7 +239,7 @@ pub fn button(ui: &Ui, r: Rect, id: &str, name: &str, ic: Icon, look: Look) -> b
             );
             (
                 mix(mix(ACC, rgb(0xaaf2ff), k), rgb(0x49b8dd), d),
-                rgb(0xb9f7ff),
+                C::TRANSPARENT,
                 rgb(0x041724),
                 14.,
             )
@@ -252,15 +268,8 @@ pub fn button(ui: &Ui, r: Rect, id: &str, name: &str, ic: Icon, look: Look) -> b
     };
     let b = r.shrink(1.15 * d);
     p.rect_filled(b, radius, fill);
-    border(p, b, radius, rim);
-    if primary {
-        glow(
-            p,
-            b.center_top() + vec2(0., 1.),
-            vec2(r.width() * 0.46, 2.6),
-            FG,
-            0.35,
-        );
+    if rim != C::TRANSPARENT {
+        border(p, b, radius, rim);
     }
     if h.focus > 0. {
         border(p, r.expand(2.), radius + 2., ACC.gamma_multiply(h.focus));
@@ -280,14 +289,19 @@ pub fn button(ui: &Ui, r: Rect, id: &str, name: &str, ic: Icon, look: Look) -> b
     } else {
         let size = if matches!(look, Look::Tool(_) | Look::Action) {
             21.
-        } else if matches!(ic, Icon::File | Icon::Folder | Icon::Info) {
+        } else if matches!(ic, Icon::Settings | Icon::Folder) {
             20.
         } else {
             16.
         };
-        icon(p, r.center(), ic, size + k * 0.7 - d * 1.4, ink);
+        let size = size + k * 0.7 - d * 1.4;
+        if ic == Icon::Settings {
+            gear(p, r.center(), size, ink, 0.28 * k - 0.1 * d);
+        } else {
+            icon(p, r.center(), ic, size, ink);
+        }
         if matches!(look, Look::Tool(_) | Look::Action)
-            || matches!(ic, Icon::File | Icon::Folder | Icon::Info)
+            || matches!(ic, Icon::Settings | Icon::Folder)
         {
             tooltip(ui, &h, name);
         }

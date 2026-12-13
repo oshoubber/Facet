@@ -16,6 +16,7 @@ enum Page {
 }
 pub struct Dialog {
     page: Page,
+    tab_position: f32,
     alpha: f32,
     closing: bool,
 }
@@ -32,6 +33,61 @@ fn smooth(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
+impl Dialog {
+    fn tabs(&mut self, ui: &Ui, bar: Rect, dt: f32, reduced: bool) {
+        let ctx = ui.ctx();
+        let p = ui.painter();
+        let target = if self.page == Page::Files { 0. } else { 1. };
+        let step = if reduced { 1. } else { dt / 0.18 };
+        self.tab_position += (target - self.tab_position).clamp(-step, step);
+        let t = smooth(self.tab_position);
+        p.rect_filled(bar, 12., rgb(0x0b1019));
+        border(p, bar, 12., LINE);
+        let inner = bar.shrink(4.);
+        let width = inner.width() / 2.;
+        let slot = |offset: f32| {
+            rect(
+                inner.left() + width * offset,
+                inner.top(),
+                width,
+                inner.height(),
+            )
+        };
+        p.rect_filled(slot(t), 9., rgb(0x183547));
+        border(p, slot(t), 9., rgb(0x316079));
+        for (page, name, ic, offset, weight) in [
+            (Page::Files, "File types", Icon::File, 0., 1. - t),
+            (Page::Help, "Controls & GPU", Icon::Info, 1., t),
+        ] {
+            let area = slot(offset);
+            let h = hit(ui, area, name, true);
+            let enabled = !self.closing;
+            let selected = self.page == page;
+            h.response
+                .widget_info(|| WidgetInfo::selected(Role::Button, enabled, selected, name));
+            p.rect_filled(
+                area.shrink(h.down),
+                9.,
+                C::from_white_alpha((h.hover * 10. + h.down * 8.) as u8),
+            );
+            if h.focus > 0. {
+                border(p, area, 9., ACC.gamma_multiply(h.focus));
+            }
+            let ink = mix(mix(SECOND, FG, h.hover), ACC, weight);
+            let label_width = p.layout_no_wrap(name.into(), bold(14.), ink).size().x;
+            let anchor = area.center() - vec2((label_width + 25.) * 0.5, 0.);
+            icon(p, anchor + vec2(8., 0.), ic, 17. - h.down, ink);
+            label(p, anchor + vec2(25., 0.), name, bold(14.), ink);
+            if enabled && h.response.clicked() {
+                self.page = page;
+            }
+        }
+        if self.tab_position != if self.page == Page::Files { 0. } else { 1. } {
+            ctx.request_repaint();
+        }
+    }
+}
+
 impl App {
     pub fn show(&mut self, root: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = &root.ctx().clone();
@@ -40,16 +96,13 @@ impl App {
         self.last = now;
         let r = root.max_rect();
         crate::pointer::begin(ctx.pixels_per_point());
-        if focused
-            && !self.was_focused
-            && self.dialog.as_ref().is_some_and(|d| d.page == Page::Files)
-        {
+        if focused && !self.was_focused && self.dialog.is_some() {
             self.defaults = windows::defaults();
         }
         self.was_focused = focused;
         let radius = shell::corner_radius(ctx);
         let blocked = self.dialog.is_some() || self.picker.is_some();
-        shell::set_caption_state(blocked, ctx.zoom_factor());
+        shell::set_caption_state(blocked, self.model.is_some(), ctx.zoom_factor());
         let mut ui = root.new_child(UiBuilder::new().max_rect(r).id_salt("base"));
         lock(ctx, blocked);
         ui.painter().rect_filled(r, radius, BG);
@@ -67,7 +120,7 @@ impl App {
         if self.model.is_some() {
             self.viewer(&ui, stage, now, dt);
         } else {
-            self.welcome(&ui, stage);
+            self.welcome(&ui, stage, dt);
         }
         self.header(&ui, r.width());
         self.status(&ui, r, now);
@@ -218,13 +271,12 @@ impl App {
         )
     }
     fn open(&mut self, ctx: &Context, page: Page) {
-        if page == Page::Files {
-            self.selected = windows::registered();
-            self.defaults = windows::defaults();
-        }
+        self.selected = windows::registered();
+        self.defaults = windows::defaults();
         self.alert = None;
         self.dialog = Some(Dialog {
             page,
+            tab_position: if page == Page::Files { 0. } else { 1. },
             alpha: 0.,
             closing: false,
         });
@@ -249,11 +301,18 @@ impl App {
                     .file_name()
                     .unwrap_or_default()
                     .to_string_lossy();
-                fit(p, pos2(166., 33.), &name, font(15.), SECOND, w - 558.);
+                fit(
+                    p,
+                    pos2(166., 33.),
+                    &name,
+                    font(15.),
+                    SECOND,
+                    w - shell::OPEN_LEFT - 182.,
+                );
             }
             if button(
                 ui,
-                rect(w - 375., 13., 42., 40.),
+                rect(w - shell::OPEN_LEFT, 13., 42., 40.),
                 "open-header",
                 "Open model  ·  Ctrl+O",
                 Icon::Folder,
@@ -264,23 +323,13 @@ impl App {
         }
         if button(
             ui,
-            rect(w - 323., 15., 116., 36.),
-            "types",
-            "File types",
-            Icon::File,
-            Look::Secondary,
-        ) {
-            self.open(ctx, Page::Files)
-        }
-        if button(
-            ui,
-            rect(w - 200., 13., 40., 40.),
-            "info",
-            "Controls and GPU  ·  F1",
-            Icon::Info,
+            rect(w - shell::SETTINGS_LEFT, 13., 40., 40.),
+            "settings",
+            "Settings",
+            Icon::Settings,
             Look::Plain,
         ) {
-            self.open(ctx, Page::Help)
+            self.open(ctx, Page::Files)
         }
         line(p, pos2(w - 149., 22.), pos2(w - 149., 44.), LINE, 1.);
         let max = ctx.input(|i| i.viewport().maximized == Some(true));
@@ -315,11 +364,28 @@ impl App {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
     }
-    fn welcome(&mut self, ui: &Ui, r: Rect) {
+    fn welcome(&mut self, ui: &Ui, r: Rect, dt: f32) {
         let ctx = ui.ctx();
         let cx = r.center().x;
         let span = (r.height() * 0.215).min(r.width() * 0.235).min(178.);
         let center_y = r.center().y - 99.;
+        let mut tilting = false;
+        if !self.reduced && !locked(ui) {
+            let offset = crate::pointer::dial(pos2(cx, center_y), span * 1.30);
+            // The ray through the cursor tilts the real mesh. Ease the
+            // response out at the outer ring and leave the dial stationary.
+            let fade = 1. - smooth(((offset.length() - 0.72) / 0.28).clamp(0., 1.));
+            let target = offset * (0.28 * fade);
+            let blend = 1. - (-dt.min(0.025) * 17.).exp();
+            self.welcome_tilt = self.welcome_tilt.lerp(target, blend);
+            tilting = self.welcome_tilt.distance_squared(target) > 0.000_001;
+            if tilting {
+                crate::pointer::tilt_pending();
+                ctx.request_repaint_after(Duration::from_millis(15));
+            } else {
+                self.welcome_tilt = target;
+            }
+        }
         let t = if self.reduced {
             1.
         } else {
@@ -340,11 +406,12 @@ impl App {
             &self.pipeline,
             gpu::View {
                 hero: true,
+                tilt: self.welcome_tilt,
                 camera,
                 span,
                 ..Default::default()
             },
-            t >= 1.,
+            t >= 1. && !tilting,
         );
         let y = center_y + span * 1.32 + 28.;
         let p = ui.painter();
@@ -442,6 +509,7 @@ impl App {
                 0.15,
             ),
             hero: false,
+            tilt: V::ZERO,
         };
         let p = ui.painter();
         let settled = t >= 1.
@@ -707,11 +775,7 @@ impl App {
     fn overlay(&mut self, root: &mut Ui, r: Rect, dt: f32, radius: f32) {
         let ctx = &root.ctx().clone();
         let dialog = self.dialog.as_mut().unwrap();
-        let files = dialog.page == Page::Files;
-        let b = Rect::from_center_size(
-            r.center(),
-            vec2((r.width() - 40.).min(495.), if files { 459. } else { 456. }),
-        );
+        let b = Rect::from_center_size(r.center(), vec2((r.width() - 40.).min(495.), 474.));
         let escape = ctx.input(|i| i.key_pressed(Key::Escape));
         let outside = ctx.input(|i| {
             i.pointer.primary_clicked()
@@ -720,16 +784,17 @@ impl App {
         if escape || outside && dialog.alpha > 0. {
             dialog.closing = true
         }
-        if dialog.closing
-            && ctx.input(|i| {
-                if files {
-                    i.modifiers.command && i.key_pressed(Key::Comma)
-                } else {
-                    i.key_pressed(Key::F1)
-                }
-            })
-        {
+        if let Some(page) = ctx.input(|i| {
+            if i.modifiers.command && i.key_pressed(Key::Comma) {
+                Some(Page::Files)
+            } else if i.key_pressed(Key::F1) {
+                Some(Page::Help)
+            } else {
+                None
+            }
+        }) {
             dialog.closing = false;
+            dialog.page = page;
         }
         let step = if self.reduced {
             1.
@@ -761,28 +826,27 @@ impl App {
             Icon::X,
             Look::Plain,
         );
-        label(
-            p,
-            pos2(x, y + 37.),
-            if files {
-                "File types"
-            } else {
-                "Viewer controls"
-            },
-            bold(23.),
-            FG,
-        );
+        label(p, pos2(x, y + 35.), "Settings", bold(23.), FG);
+        dialog.tabs(&ui, rect(x, y + 62., width, 44.), dt, self.reduced);
+        // Fade the content through the midpoint. Keep pending file choices
+        // intact and prevent the outgoing page from accepting clicks.
+        let files = dialog.tab_position < 0.5;
+        let changing = files != (dialog.page == Page::Files);
+        lock(ctx, dialog.closing || changing);
+        let mut ui = ui.new_child(UiBuilder::new().id_salt("settings-page").max_rect(b));
+        ui.multiply_opacity(smooth((dialog.tab_position * 2. - 1.).abs()));
+        let p = ui.painter();
         if files {
             para(
                 p,
-                pos2(x, y + 65.),
+                pos2(x, y + 119.),
                 "Choose where Facet appears in Open with. Confirm each default in Windows Settings.",
-                font(14.5),
+                font(14.),
                 SECOND,
                 width,
             );
             for (i, t) in TYPES.iter().enumerate() {
-                let row = rect(x, y + 122. + i as f32 * 52., width, 46.);
+                let row = rect(x, y + 166. + i as f32 * 48., width, 42.);
                 let h = hit(&ui, row, t, true);
                 let value = &mut self.selected[i];
                 let name = [
@@ -794,12 +858,12 @@ impl App {
                 h.response.widget_info(|| {
                     WidgetInfo::selected(
                         Role::CheckBox,
-                        !dialog.closing,
+                        !dialog.closing && !changing,
                         *value,
                         format!("{t} {name}"),
                     )
                 });
-                if h.response.clicked() && !dialog.closing {
+                if h.response.clicked() && !dialog.closing && !changing {
                     *value = !*value;
                     self.alert = None;
                 }
@@ -842,11 +906,11 @@ impl App {
                 }
             }
             if let Some((error, _)) = &self.alert {
-                fit(p, pos2(x, y + 349.), error, font(13.), BAD, width);
+                fit(p, pos2(x, y + 373.), error, font(13.), BAD, width);
             } else {
                 label(
                     p,
-                    pos2(x, y + 349.),
+                    pos2(x, y + 373.),
                     "Keep Facet.exe in place after registering.",
                     font(13.),
                     QUIET,
@@ -854,7 +918,7 @@ impl App {
             }
             if button(
                 &ui,
-                rect(x, y + 384., 99., 45.),
+                rect(x, y + 402., 99., 45.),
                 "cancel-types",
                 "Cancel",
                 Icon::X,
@@ -864,7 +928,7 @@ impl App {
             }
             if button(
                 &ui,
-                rect(b.right() - 272., y + 384., 245., 45.),
+                rect(b.right() - 272., y + 402., 245., 45.),
                 "apply-types",
                 "Save and open Settings",
                 Icon::Arrow,
@@ -891,20 +955,20 @@ impl App {
                 ("Front  /  right  /  top", "1   /   2   /   3"),
                 ("Mesh edges  /  normals", "W   /   N"),
                 ("Grid  /  perspective  /  rotate", "G   /   P   /   R"),
-                ("File types  /  controls", "Ctrl+,   /   F1"),
+                ("Settings  /  controls", "Ctrl+,   /   F1"),
             ]
             .iter()
             .enumerate()
             {
-                let cy = y + 85. + i as f32 * 31.;
+                let cy = y + 133. + i as f32 * 29.;
                 label(p, pos2(x, cy), action, font(14.), SECOND);
                 right(p, pos2(b.right() - 27., cy), shortcut, bold(14.), FG);
             }
-            line(p, pos2(x, y + 360.), pos2(x + width, y + 360.), LINE, 1.);
-            fit(p, pos2(x, y + 391.), &self.gpu, bold(15.), ACC, width);
+            line(p, pos2(x, y + 387.), pos2(x + width, y + 387.), LINE, 1.);
+            fit(p, pos2(x, y + 414.), &self.gpu, bold(15.), ACC, width);
             fit(
                 p,
-                pos2(x, y + 417.),
+                pos2(x, y + 440.),
                 &format!(
                     "OpenGL {}   ·   Facet {}",
                     self.version,

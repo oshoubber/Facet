@@ -1,6 +1,5 @@
-//! Suppress passive motion before it can wake the renderer. A cursor move
-//! only affects the UI when it crosses a control, unless a drag is in progress.
-use eframe::egui::{Id, Rect, pos2};
+//! Wake only on hover changes, active drags, or a new welcome dial target.
+use eframe::egui::{Id, Pos2, Rect, pos2};
 use std::cell::RefCell;
 use windows_sys::Win32::Foundation::LPARAM;
 
@@ -8,15 +7,26 @@ use windows_sys::Win32::Foundation::LPARAM;
 struct Regions {
     scale: f32,
     items: Vec<(Rect, Id)>,
+    dial: Option<(Pos2, f32)>,
+    tilt_pending: bool,
 }
 impl Regions {
+    fn position(&self, packed: LPARAM) -> Pos2 {
+        pos2(packed as i16 as f32, (packed >> 16) as i16 as f32) / self.scale
+    }
+    fn dial_offset(&self, p: Pos2) -> Option<glam::Vec2> {
+        let (center, radius) = self.dial?;
+        let delta = p - center;
+        (delta.length_sq() <= radius * radius).then(|| glam::Vec2::new(delta.x, delta.y) / radius)
+    }
     fn at(&self, packed: LPARAM) -> Option<Id> {
-        let p = pos2(packed as i16 as f32, (packed >> 16) as i16 as f32) / self.scale;
+        let p = self.position(packed);
         self.items
             .iter()
             .rev()
             .find(|(r, _)| r.contains(p))
             .map(|(_, id)| *id)
+            .or_else(|| self.dial_offset(p).map(|_| Id::unique("welcome-dial")))
     }
 }
 #[derive(Default)]
@@ -30,13 +40,19 @@ impl Pointer {
     fn movement(&mut self, point: LPARAM, dragging: bool) -> bool {
         // A first move over empty space has no hover to enter or leave.
         // Let the next press, scroll or control entry supply the exact position.
-        if !dragging && self.forwarded.is_none() && self.live.at(point).is_none() {
+        let target = self.live.at(point);
+        if !dragging && self.forwarded.is_none() && target.is_none() {
             return false;
         }
-        self.latest = Some(point);
+        let changed = self.latest.replace(point) != Some(point);
+        // During an active tilt the next scheduled frame samples the newest
+        // point. A mouse reporting at 1000 Hz cannot drive 1000 repaints.
+        let start_tilt =
+            changed && !self.live.tilt_pending && target == Some(Id::unique("welcome-dial"));
         if !dragging
+            && !start_tilt
             && let Some(previous) = self.forwarded
-            && self.live.at(point) == self.live.at(previous)
+            && target == self.live.at(previous)
         {
             return false;
         }
@@ -56,8 +72,21 @@ thread_local! {static STATE:RefCell<Pointer>=RefCell::new(Pointer::default());}
 pub fn begin(scale: f32) {
     STATE.with_borrow_mut(|s| {
         s.building.scale = scale;
-        s.building.items.clear()
+        s.building.items.clear();
+        s.building.dial = None;
+        s.building.tilt_pending = false;
     })
+}
+pub fn dial(center: Pos2, radius: f32) -> glam::Vec2 {
+    STATE.with_borrow_mut(|s| {
+        s.building.dial = Some((center, radius));
+        s.latest
+            .and_then(|p| s.building.dial_offset(s.building.position(p)))
+            .unwrap_or_default()
+    })
+}
+pub fn tilt_pending() {
+    STATE.with_borrow_mut(|s| s.building.tilt_pending = true)
 }
 pub fn control(rect: Rect, key: Id) {
     STATE.with_borrow_mut(|s| s.building.items.push((rect, key)))
@@ -118,6 +147,34 @@ mod tests {
         assert!(forward(point(250, 55), true));
         leave();
         assert!(!forward(point(249, 55), false));
+    }
+    #[test]
+    fn welcome_dial_samples_motion_only_inside_and_coalesces_events() {
+        leave();
+        let c = pos2(100., 100.);
+        begin(1.25);
+        dial(c, 40.);
+        finish();
+        assert!(!forward(point(170, 170), false));
+        assert!(forward(point(135, 125), false));
+        begin(1.25);
+        assert_eq!(dial(c, 40.), glam::Vec2::new(0.2, 0.));
+        tilt_pending();
+        finish();
+        for x in 136..166 {
+            assert!(!forward(point(x, 125), false));
+        }
+        begin(1.25);
+        assert_eq!(dial(c, 40.), glam::Vec2::new(0.8, 0.));
+        finish();
+        assert!(!forward(point(165, 125), false));
+        assert!(forward(point(155, 125), false));
+        assert!(forward(point(185, 125), false));
+        assert!(!forward(point(186, 125), false));
+        begin(1.25);
+        assert_eq!(dial(c, 40.), glam::Vec2::ZERO);
+        finish();
+        leave();
     }
     #[test]
     fn layout_changes_resync_a_stationary_pointer() {

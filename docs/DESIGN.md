@@ -4,7 +4,7 @@ Facet is for the gap between downloading a mesh and deciding what to do with it.
 
 ## Keep the model in view
 
-The file name shares the title bar with the Windows controls. Dimensions and triangle count sit in the upper-left corner. The axis labels double as buttons for standard views. A floating toolbar groups surface modes, scene controls and camera actions. On narrow windows, the name moves below the title bar and the gesture hints disappear first.
+The file name shares the title bar with the Windows controls. One Settings gear opens File types and Controls & GPU. Switching tabs preserves pending choices until you save or dismiss the panel. Dimensions and triangle count sit in the upper-left corner. The axis labels double as buttons for standard views. A floating toolbar groups surface modes, scene controls and camera actions. On narrow windows, the name moves below the title bar and the gesture hints disappear first.
 
 A neutral material, a soft rim and a fading floor grid help reveal the silhouette. The cyan accent identifies selected controls. In normals mode, the colors encode the direction of the visible, camera-facing surface. This is useful for spotting shading discontinuities. It cannot certify mesh winding or printability.
 
@@ -23,9 +23,9 @@ A high-refresh monitor makes a small input mistake expensive. An early build pro
 1. Each layout pass publishes the active control rectangles. The Windows event handler forwards motion when a control boundary changes, a button is down or capture is active. Presses and wheel events synchronize the precise coordinates first.
 2. The Windows backend uses ordinary window input. A second raw mouse event stream would bypass those checks.
 3. Once the view settles, the renderer copies the viewport into a GPU texture. The camera, render settings and viewport dimensions identify that cached image. Replacing a model explicitly invalidates it.
-4. A hover can now animate over the cached image. Once the transition finishes, the window waits for input or another change. At 1400 × 943, an RGBA8 copy of the viewport costs about 4.5 MiB of GPU memory.
+4. A button hover can now animate over the cached image. Once the transition finishes, the window waits for input or another change. At 1400 × 943, an RGBA8 copy of the viewport costs about 4.5 MiB of GPU memory.
 
-The same rule applies to the start screen. The trefoil is real geometry generated locally, with a short entrance animation. It settles into a static view. The app follows the Windows animation preference at startup.
+The same rule applies to the start screen. The trefoil is real geometry generated locally, with a short entrance animation. Moving inside the dial tilts the mesh toward the pointer by up to about 12 degrees. Each scheduled frame samples the latest pointer position. The mesh returns to center when the pointer leaves the ring and stops redrawing once settled. The app follows the Windows animation preference at startup.
 
 ## Keep the STL path small
 

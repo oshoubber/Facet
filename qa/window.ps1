@@ -103,8 +103,16 @@ function Invoke-FacetAction([string]$name){
     $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$name)
     for($j=0;$j -lt 50;$j++){
         $control=$root.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
-        if($control -and $control.Current.IsEnabled -and $control.GetSupportedPatterns().ProgrammaticName -contains 'InvokePatternIdentifiers.Pattern'){
-            $control.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        if($control -and $control.Current.IsEnabled){
+            $patterns=$control.GetSupportedPatterns().ProgrammaticName
+            if($patterns -contains 'InvokePatternIdentifiers.Pattern'){
+                $control.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            }elseif($patterns -contains 'TogglePatternIdentifiers.Pattern'){
+                $control.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+            }else{
+                Start-Sleep -Milliseconds 120
+                continue
+            }
             Start-Sleep -Milliseconds 390
             "Activated $name"
             return

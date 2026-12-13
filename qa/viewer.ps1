@@ -1,6 +1,12 @@
 param([string]$Executable="$PSScriptRoot/../dist/Facet.exe")
 . "$PSScriptRoot/window.ps1"
 $exe=(Resolve-Path -LiteralPath $Executable).Path
+function Get-FacetStlSelection {
+    $root=[Windows.Automation.AutomationElement]::FromHandle($hwnd)
+    $byName=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'stl Stereolithography')
+    $stl=$root.FindFirst([Windows.Automation.TreeScope]::Descendants,$byName)
+    $stl.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
+}
 function Send-FacetDrag([int]$button){
     $x=[int](433*$dpi);$y=[int](344*$dpi)
     $mask=if($button -eq 513){1}else{2}
@@ -18,17 +24,27 @@ function Send-FacetDrag([int]$button){
 Start-FacetTest $exe
 try{
     Save-FacetView home
-    Invoke-FacetAction 'File types'
+    Invoke-FacetAction 'Settings'
     Save-FacetView types
-    Move-FacetPointer 387 291
-    Invoke-FacetClick 387 291
+    $initial=Get-FacetStlSelection
+    Invoke-FacetAction 'stl Stereolithography'
+    if((Get-FacetStlSelection) -eq $initial){throw 'STL change did not register'}
     Save-FacetView selected
+    Invoke-FacetAction 'Controls & GPU'
+    Invoke-FacetAction 'File types'
+    if((Get-FacetStlSelection) -eq $initial){throw 'Tab switch reset the pending selection'}
+    Save-FacetView reselected
     Send-FacetKey 27
     Send-FacetKey 112
     Save-FacetView info
-    Invoke-FacetClick 765 182
+    Invoke-FacetAction 'Dismiss'
     Set-FacetBounds 570 508
     Save-FacetView compact
+    Invoke-FacetAction 'Settings'
+    if((Get-FacetStlSelection) -ne $initial){throw 'Dismissing Settings retained an unsaved selection'}
+    Save-FacetView compact-settings
+    Invoke-FacetAction 'Controls & GPU'
+    Save-FacetView compact-controls
 }finally{Stop-FacetTest}
 foreach($file in 'Plate.glb','Plate.gltf','Pyramid.obj','ASCII.stl','Broken.stl','Spiral vase.stl'){
     Start-FacetTest $exe -Models "$results/$file"

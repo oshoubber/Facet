@@ -73,6 +73,7 @@ struct App {
     picker: Option<mpsc::Receiver<model::Result<Option<PathBuf>>>>,
     model: Option<Active>,
     camera: Camera,
+    welcome_tilt: glam::Vec2,
     mode: Mode,
     grid: bool,
     perspective: bool,
@@ -136,6 +137,7 @@ impl App {
             picker: None,
             model: None,
             camera: Camera::default(),
+            welcome_tilt: glam::Vec2::ZERO,
             mode: Mode::Shaded,
             grid: true,
             perspective: false,
@@ -228,6 +230,7 @@ impl App {
             loaded: Instant::now(),
         });
         self.camera = Camera::default();
+        self.welcome_tilt = glam::Vec2::ZERO;
         self.mode = Mode::Shaded;
         ctx.send_viewport_cmd(ViewportCommand::Title(format!("Facet  ·  {name}")));
         Ok(())

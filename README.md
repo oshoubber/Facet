@@ -45,7 +45,7 @@ Facet previews geometry. It does not play animations or reproduce full PBR mater
 
 ### Open models from Explorer
 
-Choose **File types** or **Ctrl+,** and check only the extensions you want. Click **Save and open Settings**, then confirm Facet for each extension in [Windows Default apps](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-default-apps-settings). If the general page opens, search by extension. Facet shows a **Default** badge when you return.
+Open the **Settings** gear and choose **File types**, or press **Ctrl+,**. In v0.1.0, **File types** is directly on the title bar. Check only the extensions you want. Click **Save and open Settings**, then confirm Facet for each extension in [Windows Default apps](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-default-apps-settings). If the general page opens, search by extension. Facet shows a **Default** badge when you return.
 
 <details>
 <summary>File types panel and removal instructions</summary>
@@ -75,7 +75,7 @@ See the [full measurements and test conditions](qa/RESULTS.md), including memory
 | Grid / perspective / auto-rotate | **G** / **P** / **R** |
 | Open / reload / close model | **Ctrl+O** / **F5** / **Ctrl+W** |
 | Cancel an import or dismiss a panel | **Esc** |
-| File types / controls | **Ctrl+,** / **F1** |
+| Settings / Controls & GPU | **Ctrl+,** / **F1** |
 
 ## Build from source
 

@@ -166,6 +166,7 @@ pub struct View {
     pub wire: f32,
     pub normals: f32,
     pub hero: bool,
+    pub tilt: Vec2,
     pub span: f32,
 }
 // Hold the settled viewport in a single GPU texture. A toolbar hover, tooltip,
@@ -342,7 +343,13 @@ impl Render {
             self.current.as_ref().unwrap_or(&self.knot)
         };
         let cam = v.camera;
-        let rotation = cam.matrix().to_cols_array();
+        let mut rotation = cam.matrix();
+        if v.hero && v.tilt != Vec2::ZERO {
+            rotation = glam::Mat3::from_rotation_y(v.tilt.x)
+                * glam::Mat3::from_rotation_x(v.tilt.y)
+                * rotation;
+        }
+        let rotation = rotation.to_cols_array();
         let scale = cam.zoom * v.span * 2. / size;
         let pan = cam.pan * Vec2::new(2., -2.) / size;
         // eframe owns the framebuffer and sets viewport and scissor. We draw a
