@@ -46,7 +46,7 @@ try{
     Invoke-FacetAction 'Controls & GPU'
     Save-FacetView compact-controls
 }finally{Stop-FacetTest}
-foreach($file in 'Plate.glb','Plate.gltf','Pyramid.obj','ASCII.stl','Broken.stl','Spiral vase.stl'){
+foreach($file in 'Plate.glb','Plate.gltf','Pyramid.obj','ASCII.stl','Broken.stl','Prism.ply','Prism.vtk','Prism.off','Tile.obj','Tile.obj.gz','ASCII.stl.gz','Twin prisms.3mf','Spiral vase.stl'){
     Start-FacetTest $exe -Models "$results/$file"
     try{
         $app.Refresh()

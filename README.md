@@ -4,7 +4,7 @@
 
 **A lightweight, GPU-accelerated 3D viewer for Windows**
 
-STL · OBJ · GLB · glTF
+STL · OBJ · GLB · glTF · PLY · OFF · VTK · 3MF
 
 [**Download Facet.exe**](https://github.com/oshoubber/Facet/releases/latest/download/Facet.exe) &nbsp; · &nbsp; [Release notes](https://github.com/oshoubber/Facet/releases/latest) &nbsp; · &nbsp; [Performance](qa/RESULTS.md) &nbsp; · &nbsp; [Design](docs/DESIGN.md)
 
@@ -16,7 +16,7 @@ Facet opens a model straight into a framed 3D view. Drag to orbit, scroll over a
 
 ## Get started
 
-1. Download [Facet.exe](https://github.com/oshoubber/Facet/releases/latest/download/Facet.exe) and put it somewhere permanent. The portable executable is about 7.9 MiB.
+1. Download [Facet.exe](https://github.com/oshoubber/Facet/releases/latest/download/Facet.exe) and put it somewhere permanent. The v0.2.0 portable executable is about 8.3 MiB.
 2. Launch it and drop a model onto the window, press **Ctrl+O**, or pass a file path on the command line.
 3. Press **F1** for the controls and the active graphics adapter.
 
@@ -38,8 +38,15 @@ Requires 64-bit Windows on x86-64 and a hardware OpenGL 3.3 driver. Fonts, icons
 | Format | What opens |
 | --- | --- |
 | STL | Binary and ASCII triangle meshes. Dimensions use the original coordinates because STL omits units. |
-| OBJ | Positions, normals, signed indices and simple polygon fans. Materials and textures from MTL files are outside the current scope. |
+| OBJ | Positions, normals, UVs, signed indices and simple polygon fans. Referenced MTL files provide diffuse colors (`Kd`) and PNG/JPEG textures (plain `map_Kd` paths). Keep sidecars under the model folder. |
 | GLB / glTF 2.0 | Static scenes with transforms, triangles, strips, fans, vertex colors and PNG/JPEG base color textures. Keep external files under the model folder. |
+| PLY | ASCII and binary meshes in either byte order, with optional vertex normals and RGB colors. Requires faces. |
+| OFF | ASCII OFF geometry with indexed polygon faces. |
+| VTK | Legacy ASCII PolyData with points and polygons, including classic cells and 5.1 offsets. |
+| 3MF | Meshes, build transforms and component assemblies, including separate model parts in Bambu Studio projects. Dimensions are in millimeters. Slicer settings, toolpaths, colors and print modifiers are outside the preview. |
+| STL.GZ / OBJ.GZ | Open compressed models directly from the picker, drag and drop or command line. |
+
+The new formats are available from v0.2.0. For polygon meshes, triangles and convex faces work best. Triangulate concave faces before export. Point clouds and STEP files are unsupported.
 
 Facet previews geometry. It does not play animations or reproduce full PBR materials, skinning or compressed meshes. Opaque and masked materials respect their alpha modes. Translucency uses a simplified cutoff. The importer limits the main file to 1.2 billion bytes and the expanded scene to 20 million triangles. Available memory can lower those limits.
 
@@ -52,9 +59,11 @@ Open the **Settings** gear and choose **File types**, or press **Ctrl+,**. In v0
 
 ![Windows file association selection in Facet](docs/screenshots/associations.png)
 
-Registration is per user and opt-in. Keep the executable at the same path when updating it. To move it, run the new copy and save your selections again. To remove it, choose another default in Windows, clear the file type selections in Facet and save before deleting the executable. Unchecking a type removes the offer from Facet’s registration. Existing handlers stay available to Windows until you change the default. Facet leaves 3MF alone.
+Registration is per user and opt-in. Keep the executable at the same path when updating it. To move it, run the new copy and save your selections again. To remove it, choose another default in Windows, clear the file type selections in Facet and save before deleting the executable. Unchecking a type removes the offer from Facet’s registration. Existing handlers stay available to Windows until you change the default.
 
 </details>
+
+**Using Bambu Studio?** Leave 3MF unchecked to keep your existing double-click workflow. You can still drop a 3MF onto Facet or open it with Ctrl+O. Facet never registers generic `.gz` archives or `.mtl` sidecars.
 
 ## Performance
 

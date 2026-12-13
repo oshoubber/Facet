@@ -1,6 +1,6 @@
 //! Explorer integration is opt-in. Only Windows Settings changes a default.
 use crate::{
-    model::{Result, TYPES},
+    model::{NAMES, Result, TYPES},
     shell,
 };
 use std::{
@@ -31,10 +31,15 @@ pub fn picker() -> impl FnOnce() -> Result<Option<PathBuf>> + Send + 'static {
 }
 fn browse(owner: usize) -> Result<Option<PathBuf>> {
     let mut path = vec![0u16; 32768];
-    let all = TYPES.map(|t| format!("*.{t}")).join(";");
-    let filters = wide(&format!(
-        "3D models ({all})\0{all}\0STL\0*.stl\0Wavefront OBJ\0*.obj\0glTF\0*.glb;*.gltf\0"
-    ));
+    let patterns = TYPES.map(|t| match t {
+        "stl" | "obj" => format!("*.{t};*.{t}.gz"),
+        _ => format!("*.{t}"),
+    });
+    let mut filters = format!("All supported models\0{}\0", patterns.join(";"));
+    for (name, pattern) in NAMES.into_iter().zip(patterns) {
+        filters.push_str(&format!("{name} ({pattern})\0{pattern}\0"));
+    }
+    let filters = wide(&filters);
     let mut dialog = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: owner as _,
@@ -258,11 +263,15 @@ mod tests {
     #[test]
     fn only_offers_selected_types() {
         let exe = Path::new(r"C:\Folder with spaces\Facet.exe");
-        for flags in 0..16 {
+        for flags in 0..(1 << TYPES.len()) {
             let selected = std::array::from_fn(|i| flags & (1 << i) != 0);
-            let edits = plan(exe, selected, [false; 4]);
+            let edits = plan(exe, selected, Selection::default());
             let all = format!("{edits:?}").to_ascii_lowercase();
-            assert!(!all.contains("3mf") && !all.contains("userchoice"));
+            assert!(!all.contains("userchoice") && !all.contains(".gz") && !all.contains(".mtl"));
+            assert_eq!(
+                all.contains("3mf"),
+                TYPES.iter().zip(selected).any(|(&t, on)| t == "3mf" && on)
+            );
             for (i, t) in TYPES.iter().enumerate() {
                 assert_eq!(
                     edits
@@ -300,9 +309,9 @@ mod tests {
             let result = std::panic::catch_unwind(|| {
                 let exe = Path::new(r"D:\test folder\Facet.exe");
                 for selection in [
-                    [true, false, true, false],
-                    [false, true, true, true],
-                    [false; 4],
+                    TYPES.map(|t| matches!(t, "stl" | "glb")),
+                    TYPES.map(|t| t != "stl"),
+                    Selection::default(),
                 ] {
                     let edits = plan(exe, selection, registered_at(root));
                     apply(root, edits).unwrap();
@@ -355,8 +364,8 @@ mod tests {
     fn removal_is_scoped() {
         let edits = plan(
             Path::new("Facet.exe"),
-            [false; 4],
-            [true, false, false, false],
+            Selection::default(),
+            TYPES.map(|t| t == "stl"),
         );
         assert_eq!(edits.len(), 3);
         assert!(edits.iter().all(|(_, name, v)| *v == Change::Remove

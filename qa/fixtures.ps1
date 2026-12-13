@@ -68,6 +68,7 @@ $g.FillEllipse([Drawing.Brushes]::White,19,19,26,26)
 $g.Dispose()
 $png=[IO.MemoryStream]::new()
 $texture.Save($png,[Drawing.Imaging.ImageFormat]::Png)
+$texture.Save("$out/Tile.png",[Drawing.Imaging.ImageFormat]::Png)
 $texture.Dispose()
 $uri=[Convert]::ToBase64String($png.ToArray())
 $png.Dispose()
@@ -93,3 +94,58 @@ try{
     $glb.Write($json.Length);$glb.Write(0x4e4f534a);$glb.Write([Text.Encoding]::UTF8.GetBytes($json))
     $glb.Write($bytes.Length);$glb.Write(0x004e4942);$glb.Write($bytes)
 }finally{$glb.Dispose()}
+
+# New mesh formats and a 3MF assembly with an external part, as used by slicers.
+$points = "0 0 0`n20 0 0`n0 20 0`n0 0 20"
+$faces = "3 0 2 1`n3 0 1 3`n3 0 3 2`n3 1 2 3"
+"OFF`n4 4 0`n$points`n$faces" | Set-Content "$out/Prism.off"
+"# vtk DataFile Version 3.0`nPrism`nASCII`nDATASET POLYDATA`nPOINTS 4 float`n$points`nPOLYGONS 4 16`n$faces" | Set-Content "$out/Prism.vtk"
+@"
+ply
+format ascii 1.0
+element vertex 4
+property float x
+property float y
+property float z
+property uchar red
+property uchar green
+property uchar blue
+element face 4
+property list uchar int vertex_indices
+end_header
+0 0 0 255 100 50
+20 0 0 50 200 230
+0 20 0 200 60 240
+0 0 20 255 220 80
+$faces
+"@ | Set-Content "$out/Prism.ply"
+"newmtl tile`nKd 1 1 1`nmap_Kd Tile.png" | Set-Content "$out/Tile.mtl"
+@"
+mtllib Tile.mtl
+v -1 0 -1
+v 1 0 -1
+v 1 0 1
+v -1 0 1
+vt 0 0
+vt 1 0
+vt 1 1
+vt 0 1
+usemtl tile
+f 1/1 2/2 3/3 4/4
+"@ | Set-Content "$out/Tile.obj"
+foreach ($name in 'Tile.obj','ASCII.stl') {
+    $gzip=[IO.Compression.GZipStream]::new([IO.File]::Create("$out/$name.gz"),[IO.Compression.CompressionMode]::Compress)
+    try { $gzip.Write([IO.File]::ReadAllBytes("$out/$name")) } finally { $gzip.Dispose() }
+}
+$parts = @{
+    '_rels/.rels' = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel" Target="/3D/3dmodel.model"/></Relationships>'
+    '3D/3dmodel.model' = '<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06"><resources><object id="2"><components><component p:path="/3D/Objects/object_1.model" objectid="1"/></components></object></resources><build><item objectid="2"/><item objectid="2" transform="1 0 0 0 1 0 0 0 1 30 0 0"/></build></model>'
+    '3D/Objects/object_1.model' = '<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="20" y="0" z="0"/><vertex x="0" y="20" z="0"/><vertex x="0" y="0" z="20"/></vertices><triangles><triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="1" v3="3"/><triangle v1="0" v2="3" v3="2"/><triangle v1="1" v2="2" v3="3"/></triangles></mesh></object></resources><build/></model>'
+}
+$zip = [IO.Compression.ZipArchive]::new([IO.File]::Create("$out/Twin prisms.3mf"),[IO.Compression.ZipArchiveMode]::Create)
+try {
+    foreach($name in $parts.Keys) {
+        $entry = $zip.CreateEntry($name).Open()
+        try { $entry.Write([Text.Encoding]::UTF8.GetBytes($parts[$name])) } finally { $entry.Dispose() }
+    }
+} finally { $zip.Dispose() }

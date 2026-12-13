@@ -425,7 +425,7 @@ impl App {
         center(
             p,
             pos2(cx, y + 39.),
-            "STL     ·     OBJ     ·     GLB     ·     glTF",
+            "STL   ·   OBJ   ·   GLB   ·   glTF   ·   PLY   ·   OFF   ·   VTK   ·   3MF",
             font(15.),
             SECOND,
         );
@@ -846,15 +846,16 @@ impl App {
                 width,
             );
             for (i, t) in TYPES.iter().enumerate() {
-                let row = rect(x, y + 166. + i as f32 * 48., width, 42.);
+                let w = (width - 10.) * 0.5;
+                let row = rect(
+                    x + (i % 2) as f32 * (w + 10.),
+                    y + 166. + (i / 2) as f32 * 48.,
+                    w,
+                    42.,
+                );
                 let h = hit(&ui, row, t, true);
                 let value = &mut self.selected[i];
-                let name = [
-                    "Stereolithography",
-                    "Wavefront",
-                    "Binary glTF",
-                    "glTF scene",
-                ][i];
+                let name = crate::model::NAMES[i];
                 h.response.widget_info(|| {
                     WidgetInfo::selected(
                         Role::CheckBox,
@@ -884,16 +885,13 @@ impl App {
                 label(
                     p,
                     row.left_center() + vec2(47., 0.),
-                    &t.to_ascii_uppercase(),
+                    &if *t == "gltf" {
+                        "glTF".into()
+                    } else {
+                        t.to_ascii_uppercase()
+                    },
                     bold(14.5),
                     mix(FG, ACC, on),
-                );
-                label(
-                    p,
-                    row.left_center() + vec2(120., 0.),
-                    name,
-                    font(14.),
-                    SECOND,
                 );
                 if self.defaults[i] {
                     right(
@@ -902,6 +900,20 @@ impl App {
                         "Default",
                         bold(13.),
                         GREEN,
+                    );
+                } else {
+                    let short = match *t {
+                        "stl" => "Mesh",
+                        "off" => "Polygon",
+                        "ply" => "Scan",
+                        _ => name,
+                    };
+                    right(
+                        p,
+                        row.right_center() - vec2(15., 0.),
+                        short,
+                        font(13.),
+                        SECOND,
                     );
                 }
             }

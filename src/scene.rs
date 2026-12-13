@@ -1,6 +1,6 @@
 //! Static glTF 2.0 scenes, including embedded and neighboring buffers.
 //! Never fetch URLs or follow paths outside the model directory.
-use crate::model::{Batch, LIMIT, MAX_BYTES, MAX_TRIANGLES, Model, Progress, Result};
+use crate::model::{LIMIT, MAX_BYTES, MAX_TRIANGLES, Model, Progress, Result};
 use base64::prelude::*;
 use glam::{Mat3, Mat4, Vec3};
 use std::{
@@ -37,31 +37,53 @@ fn asset(root: &Path, uri: &str, remaining: &mut u64) -> Result<Vec<u8>> {
             }
         }
         let rel = String::from_utf8(name).map_err(|_| "Invalid resource name.")?;
-        let path = Path::new(&rel);
-        if rel.contains(':')
-            || path
-                .components()
-                .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
-        {
-            return Err("Keep glTF resources in the model folder.".into());
-        }
-        let file = root
-            .join(path)
-            .canonicalize()
-            .map_err(|_| format!("Missing glTF resource  {rel}"))?;
-        if !file.starts_with(root) || !file.is_file() {
-            return Err("Invalid glTF resource path.".into());
-        }
-        let mut bytes = Vec::new();
-        std::fs::File::open(file)
-            .map_err(|e| e.to_string())?
-            .take(*remaining + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        bytes
+        return local_asset(root, &rel, remaining);
     };
     *remaining = remaining.checked_sub(bytes.len() as u64).ok_or(LIMIT)?;
     Ok(bytes)
+}
+
+pub(crate) fn local_asset(root: &Path, rel: &str, remaining: &mut u64) -> Result<Vec<u8>> {
+    let path = Path::new(rel);
+    if rel.contains(':')
+        || path
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+    {
+        return Err("Keep resources in the model folder.".into());
+    }
+    let file = root
+        .join(path)
+        .canonicalize()
+        .map_err(|_| format!("Missing resource  {rel}"))?;
+    if !file.starts_with(root) || !file.is_file() {
+        return Err("Invalid resource path.".into());
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(file)
+        .map_err(|e| e.to_string())?
+        .take(*remaining + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    *remaining = remaining.checked_sub(bytes.len() as u64).ok_or(LIMIT)?;
+    Ok(bytes)
+}
+
+pub(crate) fn decode_texture(bytes: &[u8], budget: &mut u64) -> Result<image::RgbaImage> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some((*budget).min(384 << 20));
+    reader.limits(limits);
+    let rgba = reader
+        .decode()
+        .map_err(|_| "Could not read a texture. Use PNG or JPEG up to 8192 px.")?
+        .into_rgba8();
+    *budget = budget.checked_sub(rgba.len() as u64).ok_or(LIMIT)?;
+    Ok(rgba)
 }
 
 struct Scene<'a> {
@@ -93,19 +115,7 @@ impl Scene<'_> {
                 &data
             }
         };
-        let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-            .with_guessed_format()
-            .map_err(|e| e.to_string())?;
-        let mut limits = image::Limits::default();
-        limits.max_image_width = Some(8192);
-        limits.max_image_height = Some(8192);
-        limits.max_alloc = Some(self.budget.min(384 << 20));
-        reader.limits(limits);
-        let rgba = reader
-            .decode()
-            .map_err(|_| "Could not read a glTF texture. Use PNG or JPEG up to 8192 px.")?
-            .into_rgba8();
-        self.budget = self.budget.checked_sub(rgba.len() as u64).ok_or(LIMIT)?;
+        let rgba = decode_texture(bytes, &mut self.budget)?;
         let id = self.model.images.len();
         self.model.images.push(rgba);
         self.textures.insert(img.index(), id);
@@ -231,25 +241,7 @@ impl Scene<'_> {
                 }
             }
         }
-        let count = m.vertices.len() as i32 - start;
-        if count > 0 {
-            // Vertex colors are already packed, so matching neighbors can be
-            // submitted together even when base color factors differ.
-            if let Some(last) = m.batches.last_mut()
-                && last.image == image
-                && last.alpha_cutoff == alpha_cutoff
-            {
-                last.count += count;
-            } else {
-                m.batches.push(Batch {
-                    start,
-                    count,
-                    image,
-                    alpha_cutoff,
-                });
-            }
-        }
-        Ok(())
+        m.batch(start, image, alpha_cutoff)
     }
 
     fn node(&mut self, node: gltf::Node<'_>, parent: Mat4, depth: u32) -> Result<()> {

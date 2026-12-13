@@ -143,8 +143,8 @@ impl App {
             perspective: false,
             reduced,
             dialog: None,
-            selected: [false; 4],
-            defaults: [false; 4],
+            selected: windows::Selection::default(),
+            defaults: windows::Selection::default(),
             alert: None,
             started,
             profile: trace.then(Vec::new),
@@ -199,6 +199,7 @@ impl App {
             .as_str()
         {
             "glb" | "gltf" => "m",
+            "3mf" => "mm",
             _ => "units",
         };
         let dim = |x: f32| {

@@ -16,6 +16,12 @@ The loader computes the bounds in model coordinates. It centers the camera on th
 
 STL stores no unit metadata. Facet labels those dimensions as source units. glTF scenes are transformed into a Z-up view with their dimensions reported in meters. Zoom is anchored at the pointer so a detail stays under the cursor while you move closer.
 
+## Keep importing independent of Windows defaults
+
+The picker accepts all supported models, including compressed STL and OBJ. File types in Settings control which extensions Facet offers to Windows. Importing a model never writes a registration. This lets a slicer keep opening 3MF projects on double-click while Facet previews the same files on demand.
+
+The import worker reads 3MF model parts from the ZIP in memory, follows build and component transforms, and converts coordinates to millimeters. PLY, OFF and VTK share an indexed polygon loader. All paths feed the existing triangle renderer. Gzip and ZIP reuse the DEFLATE decoder already used for PNG. STEP remains deferred because the viewer would also need to evaluate and tessellate CAD surfaces.
+
 ## Spend work when the image changes
 
 A high-refresh monitor makes a small input mistake expensive. An early build produced 771 frame updates in four seconds when the pointer moved over a stationary mesh. The visible scene never changed.
