@@ -30,14 +30,16 @@ pub fn knot() -> Model {
         ]
         .map(|(x, y)| center(t) + radial * (x * c - y * s) + up * (y * c + x * s))
     };
+    let rings: Vec<_> = (0..N).map(ring).collect();
     let mut m = Model::default();
+    m.vertices.reserve_exact(N * 8 * 6);
     for i in 0..N {
-        let (a, b) = (ring(i), ring((i + 1) % N));
+        let (a, b) = (&rings[i], &rings[(i + 1) % N]);
         for j in 0..8 {
             let k = (j + 1) % 8;
             let n = |i: usize| {
-                (ring((i + 1) % N)[j] - ring((i + N - 1) % N)[j])
-                    .cross(ring(i)[k] - ring(i)[j])
+                (rings[(i + 1) % N][j] - rings[(i + N - 1) % N][j])
+                    .cross(rings[i][k] - rings[i][j])
                     .normalize()
             };
             let p = n(i);

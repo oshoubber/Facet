@@ -10,11 +10,26 @@ use std::{
     ptr::{null, null_mut},
 };
 use windows_sys::Win32::{
-    System::Registry::*,
+    System::{Com::*, Registry::*},
     UI::{Controls::Dialogs::*, Shell::*, WindowsAndMessaging::*},
 };
 
-pub fn browse() -> Result<Option<PathBuf>> {
+// Capture the owner on the UI thread. A shell dialog can pump window messages
+// and call UI Automation synchronously, so never run it in an egui callback.
+pub fn picker() -> impl FnOnce() -> Result<Option<PathBuf>> + Send + 'static {
+    let owner = shell::window() as usize;
+    move || {
+        // This fresh worker owns one STA for the lifetime of its dialog.
+        let flags = (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32;
+        if unsafe { CoInitializeEx(null(), flags) } < 0 {
+            return Err("Windows could not initialize the file picker.".into());
+        }
+        let result = browse(owner);
+        unsafe { CoUninitialize() };
+        result
+    }
+}
+fn browse(owner: usize) -> Result<Option<PathBuf>> {
     let mut path = vec![0u16; 32768];
     let all = TYPES.map(|t| format!("*.{t}")).join(";");
     let filters = wide(&format!(
@@ -22,7 +37,7 @@ pub fn browse() -> Result<Option<PathBuf>> {
     ));
     let mut dialog = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
-        hwndOwner: shell::window(),
+        hwndOwner: owner as _,
         lpstrFile: path.as_mut_ptr(),
         nMaxFile: path.len() as u32,
         lpstrTitle: windows_sys::w!("Open model"),

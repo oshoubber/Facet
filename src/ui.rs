@@ -48,8 +48,8 @@ impl App {
         }
         self.was_focused = focused;
         let radius = shell::corner_radius(ctx);
-        shell::set_caption_state(self.dialog.is_some(), ctx.zoom_factor());
-        let blocked = self.dialog.is_some();
+        let blocked = self.dialog.is_some() || self.picker.is_some();
+        shell::set_caption_state(blocked, ctx.zoom_factor());
         let mut ui = root.new_child(UiBuilder::new().max_rect(r).id_salt("base"));
         lock(ctx, blocked);
         ui.painter().rect_filled(r, radius, BG);
@@ -188,6 +188,7 @@ impl App {
             self.camera.go(p, now, self.reduced)
         }
         if key(Key::Plus) || key(Key::Equals) || key(Key::Minus) {
+            self.camera.stop();
             self.camera
                 .pose
                 .scale(if key(Key::Minus) { -0.20 } else { 0.20 }, V::ZERO);
@@ -483,11 +484,14 @@ impl App {
             line(p, c, c - d, tint.gamma_multiply(0.23), 1.3);
             p.circle_filled(c - d, 3., mix(BG, tint, 0.48));
         }
+        // AccessKit may call widget_info with egui's context write-locked.
+        // Read shared state before the callback to avoid a recursive lock.
+        let enabled = !locked(ui) && ui.is_enabled();
         for (v, index, name, hint, tint) in dirs {
             let at = c + vec2(v.x, -v.y) * 37.;
             let h = hit(ui, Rect::from_center_size(at, vec2(23., 23.)), name, true);
             h.response
-                .widget_info(|| WidgetInfo::labeled(Role::Button, !locked(ui), hint));
+                .widget_info(|| WidgetInfo::labeled(Role::Button, enabled, hint));
             let radius = 10. + h.hover * 2. - h.down;
             p.circle_filled(at, radius, mix(tint, FG, h.hover * 0.4));
             if h.focus > 0. {
@@ -499,7 +503,7 @@ impl App {
             }
             center(p, at, name, bold(11.5), BG);
             tooltip(ui, &h, hint);
-            if h.response.clicked() && !locked(ui) {
+            if h.response.clicked() && enabled {
                 self.axis(index, now)
             }
         }

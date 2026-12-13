@@ -15,7 +15,32 @@ try {
     & "$PSScriptRoot/notices.ps1"
     Invoke-FacetCargo clippy --locked --offline --workspace --all-targets '--' -D warnings
     Invoke-FacetCargo test --locked --offline --workspace
-    Invoke-FacetCargo build --locked --offline --release
+    # Rust panic locations can reveal names of home and checkout directories.
+    # Pass each compiler argument separately so spaces in either path are safe.
+    $originalFlags = $env:CARGO_ENCODED_RUSTFLAGS
+    $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+    $roots = @($HOME, $cargoHome, $PSScriptRoot)
+    try {
+        $flags = @('-C', 'target-feature=+crt-static',
+            "--remap-path-prefix=$HOME=/home",
+            "--remap-path-prefix=$cargoHome=/cargo",
+            "--remap-path-prefix=$PSScriptRoot=/facet")
+        $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]31
+        Invoke-FacetCargo build --locked --offline --release
+    } finally {
+        $env:CARGO_ENCODED_RUSTFLAGS = $originalFlags
+    }
+    $exe = [IO.File]::ReadAllBytes((Resolve-Path 'target/release/Facet.exe').Path)
+    foreach ($encoding in [Text.Encoding]::ASCII, [Text.Encoding]::UTF8, [Text.Encoding]::Unicode) {
+        $text = $encoding.GetString($exe)
+        foreach ($root in $roots) {
+            foreach ($prefix in $root, $root.Replace('\', '/')) {
+                if ($text.Contains($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+                    throw 'Release binary contains a local build path.'
+                }
+            }
+        }
+    }
     New-Item -ItemType Directory -Force -Path dist | Out-Null
     Copy-Item -LiteralPath target/release/Facet.exe -Destination dist/Facet.exe -Force
     Get-Item -LiteralPath dist/Facet.exe | Select-Object FullName,Length

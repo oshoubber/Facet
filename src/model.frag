@@ -2,7 +2,7 @@
 in vec3 n, point, local, bary;
 in vec4 tint;
 in vec2 uv;
-uniform float hero, mesh, normals, textured, material, perspective;
+uniform float hero, mesh, normals, textured, material, perspective, alpha_cutoff;
 uniform sampler2D albedo;
 out vec4 frag;
 void main(){
@@ -22,7 +22,7 @@ void main(){
             vec4 t=texture(albedo,uv);
             base*=vec4(pow(t.rgb,vec3(2.2)),t.a);
         }
-        if(base.a<0.3) discard;
+        if(base.a<alpha_cutoff) discard;
         surface=pow(base.rgb,vec3(.4545));
     }
     vec3 col=surface*light+vec3(.105,.115,.12)*sheen+vec3(.095,.12,.14)*rim;

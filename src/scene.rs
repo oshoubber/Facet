@@ -72,6 +72,8 @@ struct Scene<'a> {
     budget: u64,
     progress: &'a Progress,
     visited: usize,
+    primitive_count: usize,
+    triangles_left: usize,
 }
 impl Scene<'_> {
     fn texture(&mut self, img: gltf::Image<'_>) -> Result<usize> {
@@ -102,7 +104,7 @@ impl Scene<'_> {
         let rgba = reader
             .decode()
             .map_err(|_| "Could not read a glTF texture. Use PNG or JPEG up to 8192 px.")?
-            .to_rgba8();
+            .into_rgba8();
         self.budget = self.budget.checked_sub(rgba.len() as u64).ok_or(LIMIT)?;
         let id = self.model.images.len();
         self.model.images.push(rgba);
@@ -112,6 +114,11 @@ impl Scene<'_> {
 
     fn primitive(&mut self, prim: gltf::Primitive<'_>, world: Mat4) -> Result<()> {
         use gltf::mesh::Mode;
+        self.progress.mark(0, 0)?;
+        self.primitive_count += 1;
+        if self.primitive_count > 100_000 {
+            return Err(LIMIT.into());
+        }
         let mode = prim.mode();
         if !matches!(
             mode,
@@ -119,6 +126,35 @@ impl Scene<'_> {
         ) {
             return Ok(());
         }
+        // Bound the *expanded* scene even when the same mesh is instanced
+        // repeatedly or every face in a primitive turns out degenerate.
+        let vertices = prim
+            .get(&gltf::Semantic::Positions)
+            .ok_or("Missing glTF positions.")?
+            .count();
+        let elements = prim.indices().map_or(vertices, |a| a.count());
+        if vertices == 0
+            || elements < 3
+            || (mode == Mode::Triangles && !elements.is_multiple_of(3))
+            || prim.attributes().any(|(_, a)| a.count() != vertices)
+        {
+            return Err("Inconsistent glTF primitive counts.".into());
+        }
+        let count = if mode == Mode::Triangles {
+            elements / 3
+        } else {
+            elements - 2
+        };
+        self.triangles_left = self.triangles_left.checked_sub(count).ok_or(LIMIT)?;
+        if vertices > MAX_TRIANGLES * 3 {
+            return Err(LIMIT.into());
+        }
+        let alpha_cutoff = match prim.material().alpha_mode() {
+            gltf::material::AlphaMode::Opaque => 0.,
+            gltf::material::AlphaMode::Mask => prim.material().alpha_cutoff().unwrap_or(0.5),
+            // Single-pass preview approximation for translucent materials.
+            gltf::material::AlphaMode::Blend => 0.3,
+        };
         let material = prim.material().pbr_metallic_roughness();
         let tint = material.base_color_factor();
         let tex = material.base_color_texture();
@@ -127,15 +163,6 @@ impl Scene<'_> {
             .map(|tex| self.texture(tex.texture().source()))
             .transpose()?;
         let reader = prim.reader(|b| self.buffers.get(b.index()).map(Vec::as_slice));
-        if prim
-            .attributes()
-            .any(|(_, a)| a.count() > MAX_TRIANGLES * 3)
-            || prim
-                .indices()
-                .is_some_and(|a| a.count() > MAX_TRIANGLES * 3)
-        {
-            return Err(LIMIT.into());
-        }
         let normal = Mat3::from_mat4(world).inverse().transpose();
         let positions: Vec<Vec3> = reader
             .read_positions()
@@ -155,17 +182,17 @@ impl Scene<'_> {
         let indices = reader
             .read_indices()
             .map(|it| it.into_u32().collect::<Vec<_>>());
-        if indices.is_none() && prim.indices().is_some() {
-            return Err("Invalid glTF triangle indices.".into());
+        if positions.len() != vertices
+            || (indices.is_none() && prim.indices().is_some())
+            || indices.as_ref().is_some_and(|v| v.len() != elements)
+            || (image.is_some() && uv.is_none())
+        {
+            return Err("Invalid glTF triangle or texture data.".into());
         }
-        let size = indices.as_ref().map_or(positions.len(), Vec::len);
         let index = |i: usize| indices.as_ref().map_or(i, |v| v[i] as usize);
-        let count = if mode == Mode::Triangles {
-            size / 3
-        } else {
-            size.saturating_sub(2)
-        };
         let m = &mut self.model;
+        m.vertices.try_reserve(3 * count).map_err(|_| LIMIT)?;
+        m.paint.try_reserve(3 * count).map_err(|_| LIMIT)?;
         let start = m.vertices.len() as i32;
         for i in 0..count {
             if i % 8192 == 0 {
@@ -204,11 +231,24 @@ impl Scene<'_> {
                 }
             }
         }
-        m.batches.push(Batch {
-            start,
-            count: m.vertices.len() as i32 - start,
-            image,
-        });
+        let count = m.vertices.len() as i32 - start;
+        if count > 0 {
+            // Vertex colors are already packed, so matching neighbors can be
+            // submitted together even when base color factors differ.
+            if let Some(last) = m.batches.last_mut()
+                && last.image == image
+                && last.alpha_cutoff == alpha_cutoff
+            {
+                last.count += count;
+            } else {
+                m.batches.push(Batch {
+                    start,
+                    count,
+                    image,
+                    alpha_cutoff,
+                });
+            }
+        }
         Ok(())
     }
 
@@ -251,8 +291,37 @@ pub fn read(path: &Path, reader: impl Read, progress: &Progress) -> Result<Model
         progress,
         budget: MAX_BYTES,
         visited: 0,
+        primitive_count: 0,
+        triangles_left: MAX_TRIANGLES,
     };
+    for view in document.views() {
+        if view
+            .offset()
+            .checked_add(view.length())
+            .is_none_or(|end| end > view.buffer().length())
+        {
+            return Err("Invalid glTF buffer view.".into());
+        }
+    }
+    for a in document.accessors() {
+        if let Some(view) = a.view() {
+            check_range(&view, a.offset(), a.count(), a.size())?;
+        }
+        if let Some(s) = a.sparse() {
+            if s.count() > a.count() {
+                return Err("Invalid sparse glTF count.".into());
+            }
+            check_range(
+                &s.indices().view(),
+                s.indices().offset(),
+                s.count(),
+                s.indices().index_type().size(),
+            )?;
+            check_range(&s.values().view(), s.values().offset(), s.count(), a.size())?;
+        }
+    }
     for b in document.buffers() {
+        progress.mark(0, 0)?;
         let bytes = match b.source() {
             gltf::buffer::Source::Bin => blob.take().ok_or("Missing GLB binary data.")?,
             gltf::buffer::Source::Uri(uri) => asset(data.root, uri, &mut data.budget)?,
@@ -286,9 +355,82 @@ pub fn read(path: &Path, reader: impl Read, progress: &Progress) -> Result<Model
     data.model.finish()
 }
 
+fn check_range(
+    view: &gltf::buffer::View<'_>,
+    offset: usize,
+    count: usize,
+    size: usize,
+) -> Result<()> {
+    let stride = view.stride().unwrap_or(size);
+    let end = count
+        .checked_sub(1)
+        .and_then(|n| n.checked_mul(stride))
+        .and_then(|n| n.checked_add(offset))
+        .and_then(|n| n.checked_add(size));
+    if stride < size || end.is_none_or(|n| n > view.length()) {
+        return Err("Invalid glTF accessor range.".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    const SCENE: &str = r#"{
+        "asset":{"version":"2.0"},
+        "buffers":[{"uri":"data:application/octet-stream;base64,DATA","byteLength":36}],
+        "bufferViews":[{"buffer":0,"byteLength":36}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}],
+        "materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,0]}},{"alphaMode":"MASK","alphaCutoff":0.7}],
+        "meshes":[{"primitives":[
+            {"attributes":{"POSITION":0},"material":0},
+            {"attributes":{"POSITION":0}},
+            {"attributes":{"POSITION":0},"material":1}]}],
+        "nodes":[{"translation":[5,2,0],"children":[1]},{"mesh":0}],
+        "scenes":[{"nodes":[0]}]
+    }"#;
+    fn decode(scene: &str) -> Result<Model> {
+        let positions = [0f32, 0., 0., 1., 0., 0., 0., 1., 0.];
+        let data = BASE64_STANDARD.encode(bytemuck::cast_slice::<_, u8>(&positions));
+        let file = scene.replace("DATA", &data);
+        read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("Cargo.toml")
+                .as_path(),
+            file.as_bytes(),
+            &Progress::default(),
+        )
+    }
+    #[test]
+    fn transforms_materials_and_batching() {
+        let m = decode(SCENE).unwrap();
+        assert_eq!(m.min, Vec3::new(5., 0., 2.));
+        assert_eq!(m.max, Vec3::new(6., 0., 3.));
+        assert_eq!(m.vertices.len(), 9);
+        assert_eq!(m.paint.len(), 9);
+        assert_eq!(m.batches.len(), 2);
+        assert_eq!(m.batches[0].count, 6);
+        assert_eq!(m.batches[0].alpha_cutoff, 0.);
+        assert_eq!(m.batches[1].alpha_cutoff, 0.7);
+        assert_eq!(
+            decode(&SCENE.replace(r#","alphaCutoff":0.7"#, ""))
+                .unwrap()
+                .batches[1]
+                .alpha_cutoff,
+            0.5
+        );
+    }
+    #[test]
+    fn invalid_ranges_and_incomplete_faces_fail_before_rendering() {
+        for bad in [
+            SCENE.replace(r#""buffer":0"#, r#""buffer":0,"byteOffset":4"#),
+            SCENE.replace(r#""bufferView":0"#, r#""bufferView":0,"byteOffset":4"#),
+            SCENE.replace(r#""count":3"#, r#""count":2"#),
+            SCENE.replace(r#""count":3"#, r#""count":60000003"#),
+        ] {
+            assert!(decode(&bad).is_err());
+        }
+    }
     #[test]
     fn resource_scope() {
         for uri in [

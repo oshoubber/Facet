@@ -70,6 +70,7 @@ struct App {
     gpu: String,
     version: String,
     job: Option<Job>,
+    picker: Option<mpsc::Receiver<model::Result<Option<PathBuf>>>>,
     model: Option<Active>,
     camera: Camera,
     mode: Mode,
@@ -132,6 +133,7 @@ impl App {
             gpu,
             version,
             job,
+            picker: None,
             model: None,
             camera: Camera::default(),
             mode: Mode::Shaded,
@@ -159,10 +161,23 @@ impl App {
         ctx.request_repaint();
     }
     fn browse(&mut self, ctx: &Context) {
-        match windows::browse() {
-            Ok(Some(p)) => self.load(ctx, p),
-            Err(e) => self.error(ctx, e),
-            _ => {}
+        if self.picker.is_some() {
+            return;
+        }
+        let open = windows::picker();
+        let (tx, rx) = mpsc::sync_channel(1);
+        let wake = ctx.clone();
+        match std::thread::Builder::new()
+            .name("file picker".into())
+            .spawn(move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(open))
+                    .unwrap_or_else(|_| Err("The file picker stopped.".into()));
+                if tx.send(result).is_ok() {
+                    wake.request_repaint();
+                }
+            }) {
+            Ok(_) => self.picker = Some(rx),
+            Err(e) => self.error(ctx, e.to_string()),
         }
     }
     fn finish(&mut self, ctx: &Context, gl: &gl::Context, job: Job, m: Model) -> model::Result<()> {
@@ -224,6 +239,16 @@ impl eframe::App for App {
         [0.; 4]
     }
     fn logic(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
+        if let Some(rx) = &self.picker
+            && let Ok(result) = rx.try_recv()
+        {
+            self.picker = None;
+            match result {
+                Ok(Some(path)) => self.load(ctx, path),
+                Err(e) => self.error(ctx, e),
+                Ok(None) => ctx.request_repaint(),
+            }
+        }
         if let Some(task) = self.job.as_ref() {
             let result = match task.result.try_recv() {
                 Ok(r) => r,

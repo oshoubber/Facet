@@ -1,27 +1,49 @@
-# Facet 0.1.0 verification
+# Facet 0.1.0 performance report
 
-The packaged x64 Windows executable was 8,274,432 bytes. Its SHA-256 was `89C3A9E56DB47B7E7E6A0A205C4641B8B5D31A931FF64240F79892CD1C33A965`. The test ran with the executable alone in dist and a separate working directory.
+**1,048,576 triangles · 240 updates/s during rotation · 0 new frames during passive pointer movement**
 
-## Performance
+The [portable Windows executable](https://github.com/oshoubber/Facet/releases/download/v0.1.0/Facet.exe) was 8,298,496 bytes (7.91 MiB). Its SHA-256 was `a6e3a0bd6fea9f2bd2ff54907a3d64bf8c4d32eb515ee560dfeecb88e20d4590`. The executable was the only file in its test folder and launched from a separate working directory.
 
-Windows desktop at 3440 × 1440, 240 Hz, 125% scaling. Facet window 1400 × 943 physical pixels. The application reported an NVIDIA GeForce RTX 5090 using hardware OpenGL 3.3.0, driver 621.47. The local binary STL fixture contained 1,048,576 triangles, 52,428,884 bytes. Use the [build guide](../README.md) for commands.
+## Test conditions
 
-| Test | Observations |
-| --- | --- |
-| Open from file argument | 204.54 ms from import job start near process entry through return from the GPU upload calls. The OS file cache was warm. This excludes display presentation. |
-| Idle, loaded model | Zero frame updates during the counter sample, 0% CPU and 0% per-process 3D engine time, 164.3 MiB working set. |
-| Auto-rotation | 239.4 application updates/s over 870 intervals. Median 4.165 ms, p95 4.495 ms. About 18% of one CPU core, 8.2–8.3% GPU 3D, 161.4 MiB working set. |
-| Passive mouse motion before the fix | 771 application frames in four seconds over the test model. The three process 3D engine readings were 5.62%, 5.73% and 5.70%. |
-| Passive mouse motion after the fix | 333 client mouse moves over 5.1 seconds in each view. Zero application frames during the middle four seconds on both welcome and loaded views. All six 3D engine samples were 0%. Movement used 0.31% of one core in each run. |
+- Windows x64 desktop at 3440 × 1440, 240 Hz and 125% scaling. The application window was 1400 × 943 physical pixels.
+- NVIDIA GeForce RTX 5090. Facet reported hardware OpenGL 3.3.0 and driver 621.47.
+- Generated binary STL spiral vase with 1,048,576 triangles, 52,428,884 bytes. The file was already in the OS cache.
+- Two runs of [measure.ps1](measure.ps1) on the identical release executable. The [build guide](../docs/BUILD.md) lists the commands.
 
-Frame times come from the app's optional profile mode. GPU utilization comes from Windows per-process 3D engine counters. These measurements cover one PC, one fixture and one window size. They do not measure physical sound, power draw, panel presentation or other viewers.
+## Two release runs
 
-## Interaction checks
+| Measurement | Run 1 | Run 2 |
+| --- | ---: | ---: |
+| Import start to GPU upload calls returning | 169.67 ms | 167.09 ms |
+| Application updates per second during rotation | 240.0 | 240.0 |
+| Median interval | 4.167 ms | 4.164 ms |
+| 95th percentile interval | 4.342 ms | 4.339 ms |
+| Measured intervals | 838 | 838 |
+| Rotation GPU 3D engine | 8.46–8.53% | 8.56–8.64% |
+| Rotation working set | 163.2 MiB | 161.6 MiB |
+| Idle working set | 162.2 MiB | 162.3 MiB |
+| Idle application frames during sampling | 0 | 0 |
+| Idle process CPU / 3D engine | 0% / 0% | 0% / 0% |
 
-Actual pointer sweeps over the viewport and within a settled control stayed idle. Hovering and leaving Grid and Open model produced finite transitions with cached frames. The loaded model paused auto-rotation while minimized and resumed on restore. Two concurrent windows loaded different files.
+Timings come from the optional application profile mode. The import timer begins near process entry and stops when the upload calls return. Display presentation and completion of asynchronous GPU work are outside that interval. Update intervals exclude the first and last few rotation frames. Windows per-process counters supplied three 3D engine samples for each phase. The CPU timer reported 0% and 6.68% of one core during the two short rotation samples, so the active CPU estimate is inconclusive.
 
-The native picker opened a textured GLB. Argument-based tests opened binary and ASCII STL, OBJ, GLB and glTF with an external buffer. Checks covered errors, orbit, pan, zoom, axis views, surface modes, projection, the file selection panel and Windows UI Automation. Registration tests used all 16 selection masks and a disposable HKCU subtree. Windows defaults were left unchanged.
+## Mouse movement regression
 
-At 125% scaling, all four composited window corners passed light and dark background checks on startup, after resize and after restore. All eight edge and corner hit tests, caption maximize, minimize, restore and close passed. Live drags were interrupted before testing all directions. Other DPI settings, Windows Snap, taskbar-click restore and screen reader output remain unverified.
+The initial viewer could keep drawing the entire scene when only the pointer changed. [pointer.ps1](pointer.ps1) posts client mouse movements across an unchanging area for 5.1 seconds and counts application frames in the middle four seconds.
 
-The drag-and-drop check stopped when the pointer was in use. The OLE drop path still needs a live check.
+| View | New frames in four seconds | Process GPU 3D samples |
+| --- | ---: | --- |
+| Original model view | 771 | 5.62%, 5.73%, 5.70% |
+| Release model view, 327 movements | 0 | 0%, 0%, 0% |
+| Release welcome view, 328 movements | 0 | 0%, 0%, 0% |
+
+An additional real-pointer check during development covered movement within a control and crossing its boundaries. Hover transitions reused the cached viewport and stopped after settling. The performance tests measure one system and one fixture. They do not measure physical sound, power consumption or other viewers.
+
+## Windows checks
+
+The final build opened a textured GLB through the native picker after cancellation and reopening. A Windows UI Automation client activated the Top axis. Two copy-only OLE drops loaded the sample vase. Separate windows loaded different models. A minimized rotating view registered 0 ms of process CPU time during a 1.5-second sample, with a 3.07-second gap between rotation updates across minimize and restore.
+
+All four composited corners passed against light and dark backgrounds on startup, after resizing and on restore at 125% scaling. All eight resize hit targets, caption maximize, minimize, restore and close passed. Other display scales, live dragging in every direction, Snap layouts, taskbar-click restore and end-to-end screen reader use remain unverified. File associations were tested in an isolated registry subtree.
+
+[Release audit](../docs/AUDIT.md) · [Design decisions](../docs/DESIGN.md) · [Back to Facet](../README.md)

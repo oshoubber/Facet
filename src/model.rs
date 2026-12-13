@@ -37,6 +37,7 @@ pub struct Batch {
     pub start: i32,
     pub count: i32,
     pub image: Option<usize>,
+    pub alpha_cutoff: f32,
 }
 pub struct Model {
     pub vertices: Vec<[f32; 4]>,
@@ -74,10 +75,13 @@ impl Model {
         let Some(normal) = face.try_normalize() else {
             return Ok(false);
         };
-        let ns = normals.unwrap_or([normal; 3]);
-        for (v, n) in points.into_iter().zip(ns) {
+        let encode = |n: Vec3| {
             let pack = |x: f32| (x * 127.).round() as i8 as u8;
-            let xyz = f32::from_le_bytes([pack(n.x), pack(n.y), pack(n.z), 0]);
+            f32::from_le_bytes([pack(n.x), pack(n.y), pack(n.z), 0])
+        };
+        // Most STL faces share a single normal between all three corners.
+        let packed = normals.map_or_else(|| [encode(normal); 3], |ns| ns.map(encode));
+        for (v, xyz) in points.into_iter().zip(packed) {
             self.vertices.push([v.x, v.y, v.z, xyz]);
             self.min = self.min.min(v);
             self.max = self.max.max(v);
@@ -104,6 +108,7 @@ impl Model {
                 start: 0,
                 count: self.vertices.len() as i32,
                 image: None,
+                alpha_cutoff: 0.,
             });
         }
         Ok(self)
@@ -190,19 +195,35 @@ fn lookup(values: &[Vec3], word: &str) -> Result<Vec3> {
         .copied()
         .ok_or_else(|| "OBJ index out of range.".into())
 }
-fn text(reader: impl BufRead, obj: bool, len: usize, progress: &Progress) -> Result<Model> {
+fn text(mut reader: impl BufRead, obj: bool, len: usize, progress: &Progress) -> Result<Model> {
     let mut m = Model::default();
     let (mut pts, mut ns) = (Vec::new(), Vec::new());
     let mut tri = [Vec3::ZERO; 3];
     let mut n = 0;
     let mut done = 0;
-    for (idx, line) in reader.lines().enumerate() {
+    // Reuse the allocation for ordinary lines, and bound memory on malformed
+    // text files with no newline. OBJ faces can span many thousands of points.
+    const MAX_LINE: u64 = 8 << 20;
+    let mut line = String::with_capacity(128);
+    for idx in 0usize.. {
         if idx % 4096 == 0 {
             progress.mark(done, len)?;
         }
-        let line = line.map_err(|_| "Invalid text or truncated model.")?;
-        done += line.len() + 1;
+        line.clear();
+        let bytes = reader
+            .by_ref()
+            .take(MAX_LINE + 1)
+            .read_line(&mut line)
+            .map_err(|_| "Invalid text or truncated model.")?;
+        if bytes == 0 {
+            break;
+        }
+        done += bytes;
+        if bytes as u64 > MAX_LINE || done as u64 > MAX_BYTES {
+            return Err(LIMIT.into());
+        }
         let mut words = line
+            .trim_start_matches('\u{feff}')
             .split('#')
             .next()
             .unwrap_or("")
@@ -296,6 +317,18 @@ mod tests {
                 count
             )
         }
+    }
+    #[test]
+    fn obj_bom_and_oversized_lines() {
+        let obj = "\u{feff}v 0 0 0\r\nv 1 0 0\r\nv 0 1 0\r\nf 1 2 3";
+        assert!(text(obj.as_bytes(), true, obj.len(), &Progress::default()).is_ok());
+        let too_long = BufReader::new(std::io::repeat(b' ').take(9 << 20));
+        assert_eq!(
+            text(too_long, false, 9 << 20, &Progress::default())
+                .err()
+                .as_deref(),
+            Some(LIMIT)
+        );
     }
     #[test]
     fn rejects_bad_input() {

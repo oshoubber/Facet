@@ -24,7 +24,9 @@ fn program(gl: &gl::Context, vs: &str, fs: &str) -> Result<gl::Program> {
     unsafe {
         let p = gl.create_program()?;
         for (kind, source) in [(gl::VERTEX_SHADER, vs), (gl::FRAGMENT_SHADER, fs)] {
-            let shader = gl.create_shader(kind)?;
+            let shader = gl
+                .create_shader(kind)
+                .inspect_err(|_| gl.delete_program(p))?;
             gl.shader_source(shader, source);
             gl.compile_shader(shader);
             if !gl.get_shader_compile_status(shader) {
@@ -64,8 +66,10 @@ impl Mesh {
         // of each row. All batches are triangle-aligned ranges in this VAO.
         unsafe {
             let vao = gl.create_vertex_array()?;
+            let position = gl
+                .create_buffer()
+                .inspect_err(|_| gl.delete_vertex_array(vao))?;
             gl.bind_vertex_array(Some(vao));
-            let position = gl.create_buffer()?;
             gl.bind_buffer(gl::ARRAY_BUFFER, Some(position));
             gl.buffer_data_u8_slice(
                 gl::ARRAY_BUFFER,
@@ -230,9 +234,44 @@ impl Snapshot {
         }
     }
 }
+// Resolve uniform locations once per link. Each program uses a subset of the
+// same inputs, and an unused input has no location in that program.
+macro_rules! shader_inputs {
+    ($($name:ident),*) => {
+        struct Shader {
+            id: gl::Program,
+            $($name: Option<gl::UniformLocation>,)*
+        }
+        impl Shader {
+            fn new(gl:&gl::Context,vs:&str,fs:&str)->Result<Self>{
+                let id=program(gl,vs,fs)?;
+                // The program was linked on this context and remains live
+                // through Render::destroy.
+                unsafe {Ok(Self{id, $($name:gl.get_uniform_location(id,stringify!($name)),)*})}
+            }
+        }
+    }
+}
+shader_inputs!(
+    view,
+    pan,
+    scale,
+    hero,
+    perspective,
+    size,
+    bottom,
+    grid,
+    center,
+    radius,
+    mesh,
+    normals,
+    material,
+    textured,
+    alpha_cutoff
+);
 pub struct Render {
-    stage: gl::Program,
-    solid: gl::Program,
+    stage: Shader,
+    solid: Shader,
     knot: Mesh,
     current: Option<Mesh>,
     snapshot: Snapshot,
@@ -243,8 +282,8 @@ pub type Pipeline = Arc<Mutex<Render>>;
 impl Render {
     pub fn new(gl: &gl::Context) -> Result<Pipeline> {
         Ok(Arc::new(Mutex::new(Self {
-            stage: program(gl, SCREEN, include_str!("stage.frag"))?,
-            solid: program(gl, include_str!("model.vert"), include_str!("model.frag"))?,
+            stage: Shader::new(gl, SCREEN, include_str!("stage.frag"))?,
+            solid: Shader::new(gl, include_str!("model.vert"), include_str!("model.frag"))?,
             knot: Mesh::upload(gl, crate::knot::knot())?,
             current: None,
             snapshot: Snapshot::new(gl)?,
@@ -268,8 +307,8 @@ impl Render {
         self.snapshot.free(gl);
         // No callbacks are scheduled after App::on_exit.
         unsafe {
-            gl.delete_program(self.stage);
-            gl.delete_program(self.solid);
+            gl.delete_program(self.stage.id);
+            gl.delete_program(self.solid.id);
         }
     }
     fn draw(&mut self, gl: &gl::Context, v: View, size: Vec2, area: [i32; 4], settled: bool) {
@@ -314,20 +353,17 @@ impl Render {
             gl.disable(gl::CULL_FACE);
             gl.disable(gl::DEPTH_TEST);
             gl.bind_vertex_array(Some(m.vao));
-            for p in [self.stage, self.solid] {
-                gl.use_program(Some(p));
-                let u = |name| gl.get_uniform_location(p, name);
-                let f = |name, x| gl.uniform_1_f32(u(name).as_ref(), x);
-                let pair = |name, v: Vec2| gl.uniform_2_f32(u(name).as_ref(), v.x, v.y);
-                gl.uniform_matrix_3_f32_slice(u("view").as_ref(), false, &rotation);
-                pair("pan", pan);
-                pair("scale", scale);
-                f("hero", u8::from(v.hero) as f32);
-                f("perspective", v.perspective * 0.29);
-                if p == self.stage {
-                    pair("size", size);
-                    f("bottom", m.bottom);
-                    f("grid", v.grid);
+            for p in [&self.stage, &self.solid] {
+                gl.use_program(Some(p.id));
+                gl.uniform_matrix_3_f32_slice(p.view.as_ref(), false, &rotation);
+                gl.uniform_2_f32(p.pan.as_ref(), pan.x, pan.y);
+                gl.uniform_2_f32(p.scale.as_ref(), scale.x, scale.y);
+                gl.uniform_1_f32(p.hero.as_ref(), u8::from(v.hero) as f32);
+                gl.uniform_1_f32(p.perspective.as_ref(), v.perspective * 0.29);
+                if p.id == self.stage.id {
+                    gl.uniform_2_f32(p.size.as_ref(), size.x, size.y);
+                    gl.uniform_1_f32(p.bottom.as_ref(), m.bottom);
+                    gl.uniform_1_f32(p.grid.as_ref(), v.grid);
                     gl.draw_arrays(gl::TRIANGLES, 0, 3);
                 } else {
                     gl.enable(gl::DEPTH_TEST);
@@ -335,15 +371,15 @@ impl Render {
                     gl.depth_func(gl::LESS);
                     gl.clear_depth_f32(1.);
                     gl.clear(gl::DEPTH_BUFFER_BIT);
-                    gl.uniform_3_f32(u("center").as_ref(), m.center.x, m.center.y, m.center.z);
-                    f("radius", m.radius);
-                    f("mesh", v.wire);
-                    f("normals", v.normals);
-                    f("material", u8::from(m.paint.is_some()) as f32);
+                    gl.uniform_3_f32(p.center.as_ref(), m.center.x, m.center.y, m.center.z);
+                    gl.uniform_1_f32(p.radius.as_ref(), m.radius);
+                    gl.uniform_1_f32(p.mesh.as_ref(), v.wire);
+                    gl.uniform_1_f32(p.normals.as_ref(), v.normals);
+                    gl.uniform_1_f32(p.material.as_ref(), u8::from(m.paint.is_some()) as f32);
                     gl.active_texture(gl::TEXTURE0);
-                    let texture = u("textured");
                     for b in &m.batches {
-                        gl.uniform_1_f32(texture.as_ref(), u8::from(b.image.is_some()) as f32);
+                        gl.uniform_1_f32(p.textured.as_ref(), u8::from(b.image.is_some()) as f32);
+                        gl.uniform_1_f32(p.alpha_cutoff.as_ref(), b.alpha_cutoff);
                         if let Some(i) = b.image {
                             gl.bind_texture(gl::TEXTURE_2D, Some(m.images[i]));
                         }

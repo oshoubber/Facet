@@ -4,6 +4,7 @@ $file=(Resolve-Path -LiteralPath $Executable).Path
 $second=$null
 Start-FacetTest $file -Models "$results/Spiral vase.stl" -Profile
 try {
+    $app.Refresh()
     $firstTitle=$app.MainWindowTitle
     if($firstTitle -notlike '*Spiral vase.stl'){throw 'First instance did not load'}
     Send-FacetKey 82

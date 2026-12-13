@@ -1,51 +1,84 @@
+<div align="center">
+
 # Facet
 
-A portable 64-bit Windows model viewer. Run [dist/Facet.exe](dist/Facet.exe) on a machine with a hardware OpenGL 3.3 driver. Drop one file onto the window, use **Open model** or pass its path on the command line. Each launch can open a separate window. No installer, network connection or adjacent data files are required.
+**A lightweight, GPU-accelerated 3D viewer for Windows**
 
-## File types
+STL · OBJ · GLB · glTF
 
-Use **File types** or **Ctrl+,**. Select the extensions you want, then choose **Save and open Settings**. In [Windows Default apps](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-default-apps-settings), pick Facet for each desired extension. If Windows opens the general page, search by extension. Return to Facet's file types panel to see which defaults are active.
+[**Download Facet.exe**](https://github.com/oshoubber/Facet/releases/latest/download/Facet.exe) &nbsp; · &nbsp; [Release notes](https://github.com/oshoubber/Facet/releases/latest) &nbsp; · &nbsp; [Performance](qa/RESULTS.md) &nbsp; · &nbsp; [Design](docs/DESIGN.md)
 
-Registration is per user. Keep the executable in place or save your selections again from its new location. Unchecking a type removes the offer from Facet's registration. Choose a different default in Windows before removing Facet. Existing class handlers remain usable if Windows still points to them. Facet leaves other applications and 3MF alone.
+</div>
 
-| Input | Scope |
+![Facet displaying a spiral vase with 1,048,576 triangles](docs/screenshots/shaded.png)
+
+Facet opens a model straight into a framed 3D view. Drag to orbit, scroll over a detail to zoom, or click the axes to line up a view. Dimensions and triangle count stay in the corner while you inspect the surface.
+
+## Get started
+
+1. Download [Facet.exe](https://github.com/oshoubber/Facet/releases/latest/download/Facet.exe) and put it somewhere permanent. The portable executable is about 7.9 MiB.
+2. Launch it and drop a model onto the window, press **Ctrl+O**, or pass a file path on the command line.
+3. Press **F1** for the controls and the active graphics adapter.
+
+Requires 64-bit Windows on x86-64 and a hardware OpenGL 3.3 driver. Fonts, icons and shaders are embedded. The viewer works offline and needs no installer.
+
+| Open a file | Inspect surface normals |
+| :---: | :---: |
+| [![Welcome screen with a metallic trefoil and an Open model button](docs/screenshots/welcome.png)](docs/screenshots/welcome.png) | [![Spiral vase with normals shown as colors](docs/screenshots/orientation.png)](docs/screenshots/orientation.png) |
+
+## Features
+
+- **Inspect the mesh.** Switch between shaded surfaces, triangle edges and normals. Toggle the floor grid, perspective and automatic rotation independently.
+- **Keep your place.** Zoom toward the pointer, pan with the middle or right button, or double-click to fit the current angle. Reload a changed file with F5.
+- **Compare models.** Each launch opens a separate window. A failed import leaves the previous model in view.
+- **Stay idle.** After motion settles, hovering a button reuses the cached viewport. Moving across a stationary model requires no new frames. Minimizing the window pauses automatic rotation.
+
+## File support
+
+| Format | What opens |
 | --- | --- |
-| STL | Binary and ASCII. Dimensions use the source coordinates because STL omits units. |
-| OBJ | Mesh positions, normals, signed indices and simple polygon fans. No MTL or texture import. |
-| GLB and glTF 2.0 | Static triangles, strips and fans, node transforms, vertex colors and base color textures in PNG or JPEG. Local buffers and images must stay within the model folder. No animation, skinning, full PBR, compressed geometry or remote downloads. |
+| STL | Binary and ASCII triangle meshes. Dimensions use the original coordinates because STL omits units. |
+| OBJ | Positions, normals, signed indices and simple polygon fans. Materials and textures from MTL files are outside the current scope. |
+| GLB / glTF 2.0 | Static scenes with transforms, triangles, strips, fans, vertex colors and PNG/JPEG base color textures. Keep external files under the model folder. |
 
-The viewer accepts up to 20 million triangles and a main file up to 1.2 billion bytes. Available RAM, VRAM and texture limits can impose lower ceilings. Loading runs on a worker and keeps the previous model visible if the new file fails. A successful upload releases the CPU mesh. Very large uploads may briefly pause interaction.
+Facet previews geometry. It does not play animations or reproduce full PBR materials, skinning or compressed meshes. Opaque and masked materials respect their alpha modes. Translucency uses a simplified cutoff. The importer limits the main file to 1.2 billion bytes and the expanded scene to 20 million triangles. Available memory can lower those limits.
+
+### Open models from Explorer
+
+Choose **File types** or **Ctrl+,** and check only the extensions you want. Click **Save and open Settings**, then confirm Facet for each extension in [Windows Default apps](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-default-apps-settings). If the general page opens, search by extension. Facet shows a **Default** badge when you return.
+
+<details>
+<summary>File types panel and removal instructions</summary>
+
+![Windows file association selection in Facet](docs/screenshots/associations.png)
+
+Registration is per user and opt-in. Keep the executable at the same path when updating it. To move it, run the new copy and save your selections again. To remove it, choose another default in Windows, clear the file type selections in Facet and save before deleting the executable. Unchecking a type removes the offer from Facet’s registration. Existing handlers stay available to Windows until you change the default. Facet leaves 3MF alone.
+
+</details>
+
+## Performance
+
+The spiral vase above contains **1,048,576 triangles**. On an RTX 5090 and a 240 Hz display, the Windows release completed the upload calls in **170 ms** in a warm-cache run and averaged **240 application updates per second** during rotation. Moving the pointer over the stationary model produced **zero frame updates** in a four-second sample.
+
+See the [full measurements and test conditions](qa/RESULTS.md), including memory, GPU utilization, frame pacing and the mouse movement regression. The [design notes](docs/DESIGN.md) explain the tradeoffs behind the renderer and interface.
 
 ## Controls
 
-| Action | Input |
+| Action | Mouse or keyboard |
 | --- | --- |
-| Open, reload, close model | Ctrl+O, F5, Ctrl+W |
 | Orbit | Left drag or arrow keys |
-| Pan | Right drag, middle drag or Shift and left drag |
-| Zoom | Scroll near the point of interest, or press + or − |
-| Fit, reset | Double-click or F, Home |
-| Front, right, top | 1, 2, 3 or click the axis labels |
-| Mesh edges, normals | W, N |
-| Grid, perspective, auto-rotation | G, P, R |
-| Controls and active GPU | F1 |
+| Pan | Right drag, middle drag or Shift + left drag |
+| Zoom | Scroll, **+** or **−** |
+| Fit current angle / reset camera | Double-click or **F** / **Home** |
+| Front / right / top | **1** / **2** / **3** or click the axis labels |
+| Mesh edges / normals | **W** / **N** |
+| Grid / perspective / auto-rotate | **G** / **P** / **R** |
+| Open / reload / close model | **Ctrl+O** / **F5** / **Ctrl+W** |
+| Cancel an import or dismiss a panel | **Esc** |
+| File types / controls | **Ctrl+,** / **F1** |
 
-## Build and test
+## Build from source
 
-See [local performance and Windows checks](qa/RESULTS.md) for release measurements and outstanding checks.
+Facet uses Rust, egui and OpenGL. With the Windows MSVC toolchain, Windows SDK, PowerShell 7, rustfmt, Clippy and cargo-audit installed, run `./package.ps1` from the repository root. It checks the locked dependencies, runs tests and produces `dist/Facet.exe`.
 
-Use PowerShell 7, current stable Rust for x86_64-pc-windows-msvc (tested with Rust 1.100), rustfmt, Clippy, Visual Studio C++ build tools and the Windows SDK. Install cargo-audit with `cargo install cargo-audit --locked`. In the checkout run `./package.ps1`. It fetches the locked dependencies, checks advisories, refreshes embedded notices, runs formatting, lint and tests, builds the release and copies the standalone binary to dist. Close running copies before rebuilding. Use `./package.ps1 -Offline` only after the locked graph is cached and audited. See the [local patch notes](vendor/README.md) and [third-party notices](assets/notices.txt).
-
-Run `cargo test --workspace --locked -- --include-ignored` to include the registry round trip. It uses a temporary, isolated HKCU subtree. The following optional checks open visible windows. Run them one at a time on an idle desktop.
-
-| PowerShell command | Check |
-| --- | --- |
-| `./qa/fixtures.ps1` | Generate local files in qa/results, including a 1,048,576-triangle spiral vase. Run this first. |
-| `./qa/viewer.ps1` and `./qa/browse.ps1` | File arguments, native picker, dialogs, gestures, compact layout, errors and all supported formats. Review the PNG captures. |
-| `pwsh -STA -File ./qa/drop.ps1` and `./qa/windows.ps1` | Native copy-only OLE drop, simultaneous launches, and auto-rotation pause when minimized. |
-| `./qa/frame.ps1 -Executable dist/Facet.exe` | Window corners, caption and minimize/restore. Add `-Drag` only when the mouse is free. |
-| `./qa/pointer.ps1` and `./qa/pointer.ps1 -HomeView` | Send passive client mouse movement for five seconds. Check the four-second sample for zero new frames and idle per-process 3D counters. |
-| `./qa/motion.ps1` and `./qa/motion.ps1 -HomeView` | Move the real pointer, hover a control, move within it and leave. Expect a short animation at each boundary and no sustained redraws between them. The test stops if the pointer is in use. |
-| `./qa/measure.ps1` | Compare idle and rotation on the local GPU. The optional `--profile` flag logs timestamps and draw counts to redirected stderr on exit. Update intervals measure application frames. Monitor presentation timing can differ. |
-
-Normal cursor movement is filtered before the GUI event loop. Active drags, exact press and wheel coordinates and hover changes are forwarded. At rest the viewport is cached in GPU memory. Control transitions can reuse the cached image. A model swap, camera move, display mode or viewport size change invalidates the view.
+[Build and verification guide](docs/BUILD.md) · [Release audit](docs/AUDIT.md) · [Dependency patches](vendor/README.md) · [Third-party notices](assets/notices.txt)
