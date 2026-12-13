@@ -1,0 +1,920 @@
+use crate::{App, camera::Pose, controls::*, gpu, model::TYPES, paint::*, shell, windows};
+use eframe::egui::*;
+use glam::Vec2 as V;
+use std::{f32::consts::FRAC_PI_2, sync::atomic::Ordering::Relaxed, time::Duration};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Shaded,
+    Wire,
+    Normals,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Files,
+    Help,
+}
+pub struct Dialog {
+    page: Page,
+    alpha: f32,
+    closing: bool,
+}
+
+fn clear_focus(ctx: &Context) {
+    ctx.memory_mut(|m| {
+        if let Some(id) = m.focused() {
+            m.surrender_focus(id)
+        }
+    });
+}
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+impl App {
+    pub fn show(&mut self, root: &mut Ui, frame: &mut eframe::Frame) {
+        let ctx = &root.ctx().clone();
+        let (now, focused) = ctx.input(|i| (i.time, i.focused));
+        let dt = ((now - self.last) as f32).clamp(0., 0.05);
+        self.last = now;
+        let r = root.max_rect();
+        crate::pointer::begin(ctx.pixels_per_point());
+        if focused
+            && !self.was_focused
+            && self.dialog.as_ref().is_some_and(|d| d.page == Page::Files)
+        {
+            self.defaults = windows::defaults();
+        }
+        self.was_focused = focused;
+        let radius = shell::corner_radius(ctx);
+        shell::set_caption_state(self.dialog.is_some(), ctx.zoom_factor());
+        let blocked = self.dialog.is_some();
+        let mut ui = root.new_child(UiBuilder::new().max_rect(r).id_salt("base"));
+        lock(ctx, blocked);
+        ui.painter().rect_filled(r, radius, BG);
+        let mut hovering = false;
+        if !blocked {
+            hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
+            if let Some(path) =
+                ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()))
+            {
+                self.load(ctx, path);
+            }
+            self.keys(ctx, frame, now);
+        }
+        let stage = rect(1., 64., r.width() - 2., r.height() - 82.);
+        if self.model.is_some() {
+            self.viewer(&ui, stage, now, dt);
+        } else {
+            self.welcome(&ui, stage);
+        }
+        self.header(&ui, r.width());
+        self.status(&ui, r, now);
+        let drag = anim(ctx, Id::unique("drop"), hovering, 0.15);
+        if drag > 0. {
+            let mut over = ui.new_child(UiBuilder::new().id_salt("drop-layer").max_rect(r));
+            over.set_opacity(drag);
+            let p = over.painter();
+            p.rect_filled(r.shrink(3.), radius, rgb(0x07141e).gamma_multiply(0.91));
+            border(p, r.shrink(12.), 15., ACC);
+            icon(p, r.center() - vec2(0., 35.), Icon::Folder, 47., ACC);
+            center(
+                p,
+                r.center() + vec2(0., 20.),
+                "Release to open",
+                bold(25.),
+                FG,
+            );
+        }
+        lock(ctx, false);
+        if self.dialog.is_some() {
+            self.overlay(root, r, dt, radius)
+        }
+        if crate::pointer::finish() {
+            shell::sync_pointer();
+        }
+        if radius > 0. {
+            border(root.painter(), r, radius, rgb(0x303948))
+        }
+    }
+
+    fn keys(&mut self, ctx: &Context, frame: &mut eframe::Frame, now: f64) {
+        let key = |k| ctx.input(|i| i.key_pressed(k));
+        let ctrl = ctx.input(|i| i.modifiers.command);
+        if key(Key::Escape) {
+            if self.job.is_some() {
+                self.job = None
+            } else if self.alert.is_some() {
+                self.alert = None
+            } else {
+                self.camera.stop();
+            }
+        }
+        if ctrl && key(Key::O) {
+            self.browse(ctx);
+            return;
+        }
+        if ctrl && key(Key::Comma) {
+            self.open(ctx, Page::Files);
+            return;
+        }
+        if key(Key::F1) {
+            self.open(ctx, Page::Help);
+            return;
+        }
+        let Some(active) = &self.model else { return };
+        if ctrl && key(Key::W) {
+            if let Some(gl) = frame.gl()
+                && let Ok(mut pipe) = self.pipeline.lock()
+            {
+                let _ = pipe.replace(gl, None);
+            }
+            self.model = None;
+            self.job = None;
+            self.camera.stop();
+            ctx.send_viewport_cmd(ViewportCommand::Title("Facet".into()));
+            return;
+        }
+        if key(Key::F5) {
+            self.load(ctx, active.path.clone());
+            return;
+        }
+        if ctrl {
+            return;
+        }
+        if key(Key::G) {
+            self.grid = !self.grid
+        }
+        if key(Key::P) {
+            self.perspective = !self.perspective
+        }
+        if key(Key::W) {
+            self.mode = if self.mode == Mode::Wire {
+                Mode::Shaded
+            } else {
+                Mode::Wire
+            }
+        }
+        if key(Key::N) {
+            self.mode = if self.mode == Mode::Normals {
+                Mode::Shaded
+            } else {
+                Mode::Normals
+            }
+        }
+        if key(Key::R) {
+            self.camera.spin = !self.camera.spin;
+        }
+        if key(Key::F) {
+            self.fit(now)
+        }
+        if key(Key::Home) {
+            self.camera.go(Pose::default(), now, self.reduced)
+        }
+        for (axis, k) in [Key::Num1, Key::Num2, Key::Num3].into_iter().enumerate() {
+            if key(k) {
+                self.axis(axis, now);
+            }
+        }
+        let step = |a, b| u8::from(key(a)) as f32 - u8::from(key(b)) as f32;
+        let delta = V::new(
+            step(Key::ArrowLeft, Key::ArrowRight),
+            step(Key::ArrowUp, Key::ArrowDown),
+        );
+        if delta != V::ZERO {
+            let mut p = self.camera.pose;
+            p.orbit(delta * 0.26);
+            self.camera.go(p, now, self.reduced)
+        }
+        if key(Key::Plus) || key(Key::Equals) || key(Key::Minus) {
+            self.camera
+                .pose
+                .scale(if key(Key::Minus) { -0.20 } else { 0.20 }, V::ZERO);
+        }
+    }
+    fn fit(&mut self, now: f64) {
+        self.camera.go(
+            Pose {
+                pan: V::ZERO,
+                zoom: 1.,
+                ..self.camera.pose
+            },
+            now,
+            self.reduced,
+        );
+    }
+    fn axis(&mut self, axis: usize, now: f64) {
+        let (yaw, pitch) = [(0., 0.), (FRAC_PI_2, 0.), (0., FRAC_PI_2)][axis];
+        self.camera.go(
+            Pose {
+                yaw,
+                pitch,
+                ..Pose::default()
+            },
+            now,
+            self.reduced,
+        )
+    }
+    fn open(&mut self, ctx: &Context, page: Page) {
+        if page == Page::Files {
+            self.selected = windows::registered();
+            self.defaults = windows::defaults();
+        }
+        self.alert = None;
+        self.dialog = Some(Dialog {
+            page,
+            alpha: 0.,
+            closing: false,
+        });
+        clear_focus(ctx);
+        ctx.request_repaint();
+    }
+    fn header(&mut self, ui: &Ui, w: f32) {
+        let ctx = ui.ctx();
+        let p = ui.painter();
+        p.image(
+            self.mark.id(),
+            rect(23., 16., 34., 34.),
+            rect(0., 0., 1., 1.),
+            C::WHITE,
+        );
+        label(p, pos2(66., 33.), "Facet", bold(24.), FG);
+        if let Some(active) = &self.model {
+            if w >= 612. {
+                line(p, pos2(147., 22.), pos2(147., 44.), LINE, 1.);
+                let name = active
+                    .path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy();
+                fit(p, pos2(166., 33.), &name, font(15.), SECOND, w - 558.);
+            }
+            if button(
+                ui,
+                rect(w - 375., 13., 42., 40.),
+                "open-header",
+                "Open model  ·  Ctrl+O",
+                Icon::Folder,
+                Look::Plain,
+            ) {
+                self.browse(ctx);
+            }
+        }
+        if button(
+            ui,
+            rect(w - 323., 15., 116., 36.),
+            "types",
+            "File types",
+            Icon::File,
+            Look::Secondary,
+        ) {
+            self.open(ctx, Page::Files)
+        }
+        if button(
+            ui,
+            rect(w - 200., 13., 40., 40.),
+            "info",
+            "Controls and GPU  ·  F1",
+            Icon::Info,
+            Look::Plain,
+        ) {
+            self.open(ctx, Page::Help)
+        }
+        line(p, pos2(w - 149., 22.), pos2(w - 149., 44.), LINE, 1.);
+        let max = ctx.input(|i| i.viewport().maximized == Some(true));
+        if button(
+            ui,
+            rect(w - 139., 13., 42., 40.),
+            "min",
+            "Minimize",
+            Icon::Minus,
+            Look::Plain,
+        ) {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+        }
+        if button(
+            ui,
+            rect(w - 97., 13., 42., 40.),
+            "maximize",
+            if max { "Restore" } else { "Maximize" },
+            if max { Icon::Restore } else { Icon::Max },
+            Look::Plain,
+        ) {
+            ctx.send_viewport_cmd(ViewportCommand::Maximized(!max));
+        }
+        if button(
+            ui,
+            rect(w - 55., 13., 42., 40.),
+            "close",
+            "Close",
+            Icon::X,
+            Look::Close,
+        ) {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+    }
+    fn welcome(&mut self, ui: &Ui, r: Rect) {
+        let ctx = ui.ctx();
+        let cx = r.center().x;
+        let span = (r.height() * 0.215).min(r.width() * 0.235).min(178.);
+        let center_y = r.center().y - 99.;
+        let t = if self.reduced {
+            1.
+        } else {
+            smooth(self.started.elapsed().as_secs_f32() / 0.52)
+        };
+        if t < 1. {
+            ctx.request_repaint()
+        }
+        let camera = Pose {
+            yaw: -0.28 - 0.42 * (1. - t),
+            pitch: 1.31,
+            zoom: 0.94 + 0.06 * t,
+            pan: V::new(0., center_y - r.center().y),
+        };
+        gpu::paint(
+            ui.painter(),
+            r,
+            &self.pipeline,
+            gpu::View {
+                hero: true,
+                camera,
+                span,
+                ..Default::default()
+            },
+            t >= 1.,
+        );
+        let y = center_y + span * 1.32 + 28.;
+        let p = ui.painter();
+        center(
+            p,
+            pos2(cx, y),
+            "Drop a model here",
+            bold(if r.height() < 490. { 28. } else { 34. }),
+            FG,
+        );
+        center(
+            p,
+            pos2(cx, y + 39.),
+            "STL     ·     OBJ     ·     GLB     ·     glTF",
+            font(15.),
+            SECOND,
+        );
+        let b = Rect::from_center_size(pos2(cx, y + 103.), vec2(184., 49.));
+        if button(
+            ui,
+            b,
+            "open-main",
+            "Open model",
+            Icon::Folder,
+            Look::Primary,
+        ) {
+            self.browse(ctx);
+        }
+        if r.bottom() - b.bottom() > 50. {
+            center(p, pos2(cx, b.bottom() + 26.), "Ctrl + O", font(13.), QUIET);
+        }
+    }
+
+    fn viewer(&mut self, ui: &Ui, r: Rect, now: f64, dt: f32) {
+        let ctx = ui.ctx();
+        let compact = r.width() < 612.;
+        let anchor = r.center() - vec2(0., if compact { 2. } else { 25. });
+        if !locked(ui) {
+            let response = ui.interact(r, ui.make_persistent_id("canvas"), Sense::click_and_drag());
+            response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "3D model"));
+            let d = response.drag_delta();
+            let shift = ctx.input(|i| i.modifiers.shift);
+            if response.dragged() {
+                self.camera.stop();
+                ctx.set_cursor_icon(CursorIcon::Grabbing);
+                if response.dragged_by(PointerButton::Secondary)
+                    || response.dragged_by(PointerButton::Middle)
+                    || shift
+                {
+                    self.camera.pose.pan += V::new(d.x, d.y);
+                } else {
+                    self.camera.pose.orbit(V::new(d.x, d.y) * 0.007);
+                }
+            }
+            if response.double_clicked() {
+                self.fit(now)
+            }
+            if response.hovered()
+                && let Some(pt) = response.hover_pos()
+            {
+                let step = ctx.input(|i| i.smooth_scroll_delta.y * 0.004 + i.zoom_delta().ln());
+                if step.abs() > 0.00001 {
+                    self.camera.stop();
+                    let d = pt - anchor;
+                    self.camera.pose.scale(step, V::new(d.x, d.y));
+                }
+            }
+            if self.camera.advance(now, dt) {
+                ctx.request_repaint();
+            }
+        }
+        let m = self.model.as_ref().unwrap();
+        let t = if self.reduced {
+            1.
+        } else {
+            smooth(m.loaded.elapsed().as_secs_f32() / 0.24)
+        };
+        if t < 1. {
+            ctx.request_repaint();
+        }
+        let mut camera = self.camera.pose;
+        camera.pan.y += anchor.y - r.center().y;
+        camera.zoom *= 0.955 + 0.045 * t;
+        let view = gpu::View {
+            camera,
+            span: ((r.height() - if compact { 143. } else { 92. }).min(r.width() - 58.) * 0.48)
+                .max(30.),
+            grid: anim(ctx, Id::unique("grid-fade"), self.grid, 0.22),
+            perspective: anim(ctx, Id::unique("projection"), self.perspective, 0.25),
+            wire: anim(ctx, Id::unique("wire-fade"), self.mode == Mode::Wire, 0.15),
+            normals: anim(
+                ctx,
+                Id::unique("normals-fade"),
+                self.mode == Mode::Normals,
+                0.15,
+            ),
+            hero: false,
+        };
+        let p = ui.painter();
+        let settled = t >= 1.
+            && !self.camera.moving()
+            && !ctx.input(|i| i.pointer.any_down() || i.smooth_scroll_delta.y != 0.)
+            && [view.grid, view.perspective, view.wire, view.normals]
+                .iter()
+                .all(|&v| v == 0. || v == 1.);
+        gpu::paint(p, r, &self.pipeline, view, settled);
+        let mut y = r.top() + 25.;
+        if r.width() < 612. {
+            let name = m.path.file_name().unwrap_or_default().to_string_lossy();
+            fit(p, pos2(26., y), &name, bold(14.5), FG, r.width() - 165.);
+            y += 22.;
+        }
+        fit(
+            p,
+            pos2(26., y),
+            &m.size,
+            bold(14.),
+            SECOND,
+            r.width() - 160.,
+        );
+        label(p, pos2(26., y + 23.), &m.triangles, font(13.), QUIET);
+        self.axes(ui, pos2(r.right() - 69., r.top() + 66.), now);
+        self.toolbar(ui, r, now);
+    }
+    fn axes(&mut self, ui: &Ui, c: Pos2, now: f64) {
+        let basis = self.camera.pose.matrix();
+        let p = ui.painter();
+        let mut dirs = [
+            (basis.y_axis, 0, "Y", "Front  ·  1", rgb(0x6fe5b4)),
+            (basis.x_axis, 1, "X", "Right  ·  2", rgb(0xff8b9f)),
+            (basis.z_axis, 2, "Z", "Top  ·  3", rgb(0x85beff)),
+        ];
+        dirs.sort_by(|a, b| a.0.z.total_cmp(&b.0.z));
+        for (v, _, _, _, tint) in dirs {
+            let d = vec2(v.x, -v.y) * 37.;
+            line(p, c, c + d, tint.gamma_multiply(0.82), 1.7);
+            line(p, c, c - d, tint.gamma_multiply(0.23), 1.3);
+            p.circle_filled(c - d, 3., mix(BG, tint, 0.48));
+        }
+        for (v, index, name, hint, tint) in dirs {
+            let at = c + vec2(v.x, -v.y) * 37.;
+            let h = hit(ui, Rect::from_center_size(at, vec2(23., 23.)), name, true);
+            h.response
+                .widget_info(|| WidgetInfo::labeled(Role::Button, !locked(ui), hint));
+            let radius = 10. + h.hover * 2. - h.down;
+            p.circle_filled(at, radius, mix(tint, FG, h.hover * 0.4));
+            if h.focus > 0. {
+                p.circle_stroke(
+                    at,
+                    radius + 2.,
+                    Stroke::new(1., ACC.gamma_multiply(h.focus)),
+                );
+            }
+            center(p, at, name, bold(11.5), BG);
+            tooltip(ui, &h, hint);
+            if h.response.clicked() && !locked(ui) {
+                self.axis(index, now)
+            }
+        }
+    }
+    fn toolbar(&mut self, ui: &Ui, r: Rect, now: f64) {
+        let w = 402.;
+        let b = Rect::from_center_size(pos2(r.center().x, r.bottom() - 37.), vec2(w, 58.));
+        let p = ui.painter();
+        p.rect_filled(b.translate(vec2(0., 5.)), 19., C::from_black_alpha(44));
+        panel(p, b, 19.);
+        for x in [154., 298.] {
+            line(
+                p,
+                b.min + vec2(x, 16.),
+                b.min + vec2(x, 42.),
+                rgb(0x2e394c),
+                1.,
+            );
+        }
+        let tool = |x, id, label, ic, look| {
+            button(
+                ui,
+                rect(b.left() + x, b.top() + 8., 42., 42.),
+                id,
+                label,
+                ic,
+                look,
+            )
+        };
+        for (x, id, title, ic, mode) in [
+            (9., "shaded", "Shaded", Icon::Shaded, Mode::Shaded),
+            (55., "wire", "Mesh edges  ·  W", Icon::Wire, Mode::Wire),
+            (
+                101.,
+                "normals",
+                "Normals  ·  N",
+                Icon::Normals,
+                Mode::Normals,
+            ),
+        ] {
+            if tool(x, id, title, ic, Look::Tool(self.mode == mode)) {
+                self.mode = mode
+            }
+        }
+        if tool(
+            161.,
+            "grid",
+            "Grid  ·  G",
+            Icon::Grid,
+            Look::Tool(self.grid),
+        ) {
+            self.grid = !self.grid
+        }
+        if tool(
+            206.,
+            "camera",
+            "Perspective  ·  P",
+            Icon::Camera,
+            Look::Tool(self.perspective),
+        ) {
+            self.perspective = !self.perspective
+        }
+        if tool(
+            251.,
+            "spin",
+            "Auto-rotate  ·  R",
+            if self.camera.spin {
+                Icon::Pause
+            } else {
+                Icon::Spin
+            },
+            Look::Tool(self.camera.spin),
+        ) {
+            self.camera.spin = !self.camera.spin
+        }
+        if tool(303., "fit", "Fit model  ·  F", Icon::Fit, Look::Action) {
+            self.fit(now)
+        }
+        if tool(
+            350.,
+            "reset",
+            "Reset view  ·  Home",
+            Icon::Reset,
+            Look::Action,
+        ) {
+            self.camera.go(Pose::default(), now, self.reduced)
+        }
+        if r.width() > 886. {
+            label(
+                p,
+                pos2(26., b.center().y),
+                "Drag to orbit    ·    Scroll to zoom",
+                font(13.),
+                QUIET,
+            );
+            right(
+                p,
+                pos2(r.right() - 26., b.center().y),
+                &format!("{:.0}%", self.camera.pose.zoom * 100.),
+                font(14.),
+                SECOND,
+            );
+        }
+    }
+
+    fn status(&mut self, ui: &Ui, r: Rect, now: f64) {
+        let p = ui.painter();
+        let ctx = ui.ctx();
+        if self.dialog.is_some() {
+            return;
+        }
+        let b = Rect::from_center_size(
+            pos2(r.center().x, r.top() + 107.),
+            vec2((r.width() - 54.).min(490.), 57.),
+        );
+        if let Some(task) = &self.job {
+            panel(p, b, 14.);
+            let name = task.path.file_name().unwrap_or_default().to_string_lossy();
+            let pct = task.progress.0.load(Relaxed);
+            let indicator = if pct > 0 {
+                format!("{pct}%")
+            } else {
+                "Opening".to_string()
+            };
+            label(
+                p,
+                b.left_center() + vec2(18., -3.),
+                &indicator,
+                bold(14.),
+                ACC,
+            );
+            fit(
+                p,
+                b.left_center() + vec2(96., -3.),
+                &name,
+                font(14.),
+                FG,
+                b.width() - 152.,
+            );
+            let length = b.width() - 34.;
+            let track = rect(b.left() + 17., b.bottom() - 12., length, 2.);
+            p.rect_filled(track, 1., LINE);
+            let u = if pct > 0 { pct as f32 / 100. } else { 0.25 };
+            let x = if pct > 0 || self.reduced {
+                0.
+            } else {
+                (0.5 + 0.5 * (now as f32 * 5.).sin()) * 0.75
+            };
+            p.rect_filled(
+                rect(track.left() + length * x, track.top(), length * u, 2.),
+                1.,
+                ACC,
+            );
+            if button(
+                ui,
+                rect(b.right() - 45., b.top() + 6., 36., 36.),
+                "cancel",
+                "Cancel import",
+                Icon::Stop,
+                Look::Plain,
+            ) {
+                self.job = None;
+            }
+        } else if let Some((msg, start)) = &self.alert {
+            let age = (now - *start) as f32;
+            if age >= 6. {
+                self.alert = None;
+                return;
+            }
+            let mut pp = p.clone();
+            if !self.reduced {
+                pp.set_opacity(smooth(age / 0.13) * smooth((6. - age) / 0.22));
+            }
+            panel(&pp, b, 14.);
+            icon(&pp, b.left_center() + vec2(26., 0.), Icon::Info, 19., BAD);
+            fit(
+                &pp,
+                b.left_center() + vec2(48., 0.),
+                msg,
+                font(14.),
+                FG,
+                b.width() - 98.,
+            );
+            if button(
+                ui,
+                rect(b.right() - 45., b.top() + 10., 36., 36.),
+                "dismiss",
+                "Dismiss error",
+                Icon::X,
+                Look::Plain,
+            ) {
+                self.alert = None;
+            }
+            if !(0.16..5.74).contains(&age) {
+                ctx.request_repaint()
+            } else {
+                ctx.request_repaint_after(Duration::from_secs_f32(5.75 - age));
+            }
+        }
+    }
+    fn overlay(&mut self, root: &mut Ui, r: Rect, dt: f32, radius: f32) {
+        let ctx = &root.ctx().clone();
+        let dialog = self.dialog.as_mut().unwrap();
+        let files = dialog.page == Page::Files;
+        let b = Rect::from_center_size(
+            r.center(),
+            vec2((r.width() - 40.).min(495.), if files { 459. } else { 456. }),
+        );
+        let escape = ctx.input(|i| i.key_pressed(Key::Escape));
+        let outside = ctx.input(|i| {
+            i.pointer.primary_clicked()
+                && i.pointer.interact_pos().is_some_and(|pt| !b.contains(pt))
+        });
+        if escape || outside && dialog.alpha > 0. {
+            dialog.closing = true
+        }
+        if dialog.closing
+            && ctx.input(|i| {
+                if files {
+                    i.modifiers.command && i.key_pressed(Key::Comma)
+                } else {
+                    i.key_pressed(Key::F1)
+                }
+            })
+        {
+            dialog.closing = false;
+        }
+        let step = if self.reduced {
+            1.
+        } else {
+            dt / if dialog.closing { 0.14 } else { 0.23 }
+        };
+        dialog.alpha = (dialog.alpha + if dialog.closing { -step } else { step }).clamp(0., 1.);
+        if dialog.closing && dialog.alpha == 0. {
+            self.dialog = None;
+            clear_focus(ctx);
+            self.alert = None;
+            ctx.request_repaint();
+            return;
+        }
+        let mut ui = root.new_child(UiBuilder::new().id_salt("modal").max_rect(r));
+        ui.set_opacity(smooth(dialog.alpha));
+        let p = ui.painter();
+        p.rect_filled(r, radius, C::from_black_alpha(169));
+        panel(p, b, 22.);
+        let x = b.left() + 27.;
+        let y = b.top();
+        let width = b.width() - 54.;
+        lock(ctx, dialog.closing);
+        let mut close = button(
+            &ui,
+            rect(b.right() - 57., y + 17., 37., 37.),
+            "modal-x",
+            "Dismiss",
+            Icon::X,
+            Look::Plain,
+        );
+        label(
+            p,
+            pos2(x, y + 37.),
+            if files {
+                "File types"
+            } else {
+                "Viewer controls"
+            },
+            bold(23.),
+            FG,
+        );
+        if files {
+            para(
+                p,
+                pos2(x, y + 65.),
+                "Choose where Facet appears in Open with. Confirm each default in Windows Settings.",
+                font(14.5),
+                SECOND,
+                width,
+            );
+            for (i, t) in TYPES.iter().enumerate() {
+                let row = rect(x, y + 122. + i as f32 * 52., width, 46.);
+                let h = hit(&ui, row, t, true);
+                let value = &mut self.selected[i];
+                let name = [
+                    "Stereolithography",
+                    "Wavefront",
+                    "Binary glTF",
+                    "glTF scene",
+                ][i];
+                h.response.widget_info(|| {
+                    WidgetInfo::selected(
+                        Role::CheckBox,
+                        !dialog.closing,
+                        *value,
+                        format!("{t} {name}"),
+                    )
+                });
+                if h.response.clicked() && !dialog.closing {
+                    *value = !*value;
+                    self.alert = None;
+                }
+                let on = anim(ctx, h.response.id.with("selected"), *value, 0.16);
+                let fill = mix(
+                    mix(rgb(0x191f2c), rgb(0x162c39), on),
+                    rgb(0x23394c),
+                    h.hover * 0.52,
+                );
+                let row = row.shrink(0.9 * h.down);
+                p.rect_filled(row, 11., fill);
+                border(p, row, 11., mix(mix(LINE, rgb(0x38637b), on), ACC, h.focus));
+                let check =
+                    Rect::from_center_size(row.left_center() + vec2(23., 0.), vec2(18., 18.));
+                p.rect_filled(check, 5., mix(rgb(0x0c101a), ACC, on));
+                border(p, check, 5., mix(QUIET, ACC, on.max(h.hover)));
+                icon(p, check.center(), Icon::Check, 14., BG.gamma_multiply(on));
+                label(
+                    p,
+                    row.left_center() + vec2(47., 0.),
+                    &t.to_ascii_uppercase(),
+                    bold(14.5),
+                    mix(FG, ACC, on),
+                );
+                label(
+                    p,
+                    row.left_center() + vec2(120., 0.),
+                    name,
+                    font(14.),
+                    SECOND,
+                );
+                if self.defaults[i] {
+                    right(
+                        p,
+                        row.right_center() - vec2(16., 0.),
+                        "Default",
+                        bold(13.),
+                        GREEN,
+                    );
+                }
+            }
+            if let Some((error, _)) = &self.alert {
+                fit(p, pos2(x, y + 349.), error, font(13.), BAD, width);
+            } else {
+                label(
+                    p,
+                    pos2(x, y + 349.),
+                    "Keep Facet.exe in place after registering.",
+                    font(13.),
+                    QUIET,
+                );
+            }
+            if button(
+                &ui,
+                rect(x, y + 384., 99., 45.),
+                "cancel-types",
+                "Cancel",
+                Icon::X,
+                Look::Secondary,
+            ) {
+                close = true;
+            }
+            if button(
+                &ui,
+                rect(b.right() - 272., y + 384., 245., 45.),
+                "apply-types",
+                "Save and open Settings",
+                Icon::Arrow,
+                Look::Primary,
+            ) {
+                match windows::save(self.selected) {
+                    Ok(()) => {
+                        self.defaults = windows::defaults();
+                        self.alert = None;
+                    }
+                    Err(e) => self.alert = Some((e, ctx.input(|i| i.time))),
+                }
+            }
+        } else {
+            for (i, (action, shortcut)) in [
+                (
+                    "Open  /  reload  /  close model",
+                    "Ctrl+O   /   F5   /   Ctrl+W",
+                ),
+                ("Orbit", "Drag or arrow keys"),
+                ("Pan", "Right or middle drag"),
+                ("Zoom", "Scroll or + / –"),
+                ("Fit  /  reset", "Double-click or F   /   Home"),
+                ("Front  /  right  /  top", "1   /   2   /   3"),
+                ("Mesh edges  /  normals", "W   /   N"),
+                ("Grid  /  perspective  /  rotate", "G   /   P   /   R"),
+                ("File types  /  controls", "Ctrl+,   /   F1"),
+            ]
+            .iter()
+            .enumerate()
+            {
+                let cy = y + 85. + i as f32 * 31.;
+                label(p, pos2(x, cy), action, font(14.), SECOND);
+                right(p, pos2(b.right() - 27., cy), shortcut, bold(14.), FG);
+            }
+            line(p, pos2(x, y + 360.), pos2(x + width, y + 360.), LINE, 1.);
+            fit(p, pos2(x, y + 391.), &self.gpu, bold(15.), ACC, width);
+            fit(
+                p,
+                pos2(x, y + 417.),
+                &format!(
+                    "OpenGL {}   ·   Facet {}",
+                    self.version,
+                    env!("CARGO_PKG_VERSION")
+                ),
+                font(13.),
+                QUIET,
+                width,
+            );
+        }
+        lock(ctx, false);
+        dialog.closing |= close;
+        if dialog.closing || dialog.alpha < 1. {
+            ctx.request_repaint();
+        }
+    }
+}

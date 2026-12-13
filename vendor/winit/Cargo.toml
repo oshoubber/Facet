@@ -1,0 +1,57 @@
+[package]
+name = "winit"
+version = "0.30.13"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/rust-windowing/winit"
+publish = false
+
+[features]
+default = ["rwh_06"]
+rwh_06 = ["dep:rwh_06"]
+rwh_05 = []
+rwh_04 = []
+serde = []
+
+[dependencies]
+bitflags = "2"
+cursor-icon = "1.1.0"
+dpi = "0.1.1"
+smol_str = "0.2.0"
+tracing = {version = "0.1.40", default-features = false}
+rwh_06 = { package = "raw-window-handle", version = "0.6", features = ["std"], optional = true }
+
+[build-dependencies]
+cfg_aliases = "0.2.1"
+[target.'cfg(target_os = "windows")'.dependencies.unicode-segmentation]
+version = "1.7.1"
+
+[target.'cfg(target_os = "windows")'.dependencies.windows-sys]
+version = "0.52.0"
+features = [
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Media",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_Security",
+    "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_Ime",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_Pointer",
+    "Win32_UI_Input_Touch",
+    "Win32_UI_Shell",
+    "Win32_UI_TextServices",
+    "Win32_UI_WindowsAndMessaging",
+]

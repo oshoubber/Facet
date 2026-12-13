@@ -1,0 +1,43 @@
+[package]
+name = "facet-viewer"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[[bin]]
+name = "Facet"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "=0.38.0", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
+glam = { version = "0.34.3", default-features = false, features = ["std"] }
+gltf = { version = "1.4.1", default-features = false, features = ["utils"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+base64 = "0.23"
+bytemuck = "1"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_System_Registry", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls_Dialogs",
+] }
+
+[build-dependencies]
+png = "0.18"
+
+# Windows UI Automation without the Unix-only D-Bus graph. See vendor/accesskit_winit.
+[patch.crates-io]
+winit = { path = "vendor/winit" }
+accesskit_winit = { path = "vendor/accesskit_winit" }
+
+nohash-hasher = { path = "vendor/std-maps" }
+lazy_static = { path = "vendor/std-lazy" }
+cfg-if = { path = "vendor/std-cfg" }
+
+[profile.release]
+opt-level = 3
+strip = true
+
+[profile.dev]
+debug = 0

@@ -1,0 +1,350 @@
+//! Explorer integration is opt-in. Only Windows Settings changes a default.
+use crate::{
+    model::{Result, TYPES},
+    shell,
+};
+use std::{
+    ffi::OsString,
+    os::windows::ffi::OsStringExt,
+    path::{Path, PathBuf},
+    ptr::{null, null_mut},
+};
+use windows_sys::Win32::{
+    System::Registry::*,
+    UI::{Controls::Dialogs::*, Shell::*, WindowsAndMessaging::*},
+};
+
+pub fn browse() -> Result<Option<PathBuf>> {
+    let mut path = vec![0u16; 32768];
+    let all = TYPES.map(|t| format!("*.{t}")).join(";");
+    let filters = wide(&format!(
+        "3D models ({all})\0{all}\0STL\0*.stl\0Wavefront OBJ\0*.obj\0glTF\0*.glb;*.gltf\0"
+    ));
+    let mut dialog = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: shell::window(),
+        lpstrFile: path.as_mut_ptr(),
+        nMaxFile: path.len() as u32,
+        lpstrTitle: windows_sys::w!("Open model"),
+        lpstrFilter: filters.as_ptr(),
+        nFilterIndex: 1,
+        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+    // The owner and both UTF-16 buffers live through the modal call.
+    if unsafe { GetOpenFileNameW(&mut dialog) } != 0 {
+        let n = path.iter().position(|&x| x == 0).unwrap_or(path.len());
+        Ok(Some(OsString::from_wide(&path[..n]).into()))
+    } else if unsafe { CommDlgExtendedError() } != 0 {
+        Err("Windows could not open the file picker.".into())
+    } else {
+        Ok(None)
+    }
+}
+pub fn reduced_motion() -> bool {
+    let mut on = 1i32;
+    // SPI_GETCLIENTAREAANIMATION writes one BOOL.
+    unsafe {
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0);
+    }
+    on == 0
+}
+pub fn message(text: &str) {
+    // Both arguments are valid for the synchronous dialog.
+    unsafe {
+        MessageBoxW(
+            null_mut(),
+            wide(text).as_ptr(),
+            windows_sys::w!("Facet"),
+            MB_ICONERROR,
+        );
+    }
+}
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
+const CAP: &str = r"Software\FacetViewer\Capabilities";
+const REGISTERED: &str = r"Software\RegisteredApplications";
+const NAME: &str = "Facet";
+const ASSOC: &str = r"Software\FacetViewer\Capabilities\FileAssociations";
+pub type Selection = [bool; TYPES.len()];
+
+pub fn registered() -> Selection {
+    registered_at(HKEY_CURRENT_USER)
+}
+fn registered_at(root: HKEY) -> Selection {
+    TYPES.map(|ext| {
+        let mut buf = [0u16; 128];
+        let mut bytes = 256;
+        // Read only the viewer's own advertised extensions.
+        let rc = unsafe {
+            RegGetValueW(
+                root,
+                wide(ASSOC).as_ptr(),
+                wide(&format!(".{ext}")).as_ptr(),
+                RRF_RT_REG_SZ,
+                null_mut(),
+                buf.as_mut_ptr().cast(),
+                &mut bytes,
+            )
+        };
+        rc == 0 && buf.starts_with(&wide(&format!("FacetViewer.{ext}")))
+    })
+}
+pub fn defaults() -> Selection {
+    let Ok(exe) = std::env::current_exe() else {
+        return [false; TYPES.len()];
+    };
+    TYPES.map(|ext| {
+        let mut buf = vec![0u16; 32768];
+        let mut n = buf.len() as u32;
+        // Ask the shell for the effective open command, including user choices.
+        let hr = unsafe {
+            AssocQueryStringW(
+                0,
+                ASSOCSTR_EXECUTABLE,
+                wide(&format!(".{ext}")).as_ptr(),
+                windows_sys::w!("open"),
+                buf.as_mut_ptr(),
+                &mut n,
+            )
+        };
+        hr == 0
+            && n > 0
+            && (n as usize) <= buf.len()
+            && OsString::from_wide(&buf[..n as usize - 1]).eq_ignore_ascii_case(exe.as_os_str())
+    })
+}
+
+#[derive(Debug, PartialEq)]
+enum Change {
+    Set(String),
+    Offer,
+    Remove,
+}
+type Entry = (String, String, Change);
+
+fn plan(exe: &Path, selected: Selection, previous: Selection) -> Vec<Entry> {
+    use Change::*;
+    let mut edits = vec![];
+    let app = exe.display();
+    let icon = format!(r#""{app}",0"#);
+    let any = selected.contains(&true);
+    if any {
+        for (key, value) in [
+            ("ApplicationName", NAME),
+            ("ApplicationDescription", "View 3D models in Facet"),
+            ("ApplicationIcon", &icon),
+        ] {
+            edits.push((CAP.into(), key.into(), Set(value.into())));
+        }
+    }
+    for (i, t) in TYPES.into_iter().enumerate() {
+        let ext = format!(".{t}");
+        let id = format!("FacetViewer.{t}");
+        let class = format!(r"Software\Classes\{id}");
+        let open = format!(r"Software\Classes\{ext}\OpenWithProgids");
+        if selected[i] {
+            for (suffix, name, data) in [
+                ("", "", format!("{} model", t.to_ascii_uppercase())),
+                (r"\DefaultIcon", "", icon.clone()),
+                (r"\Application", "ApplicationName", NAME.to_string()),
+                (r"\Application", "ApplicationIcon", icon.clone()),
+                (r"\shell\open\command", "", format!(r#""{app}" "%1""#)),
+            ] {
+                edits.push((format!("{class}{suffix}"), name.into(), Set(data)));
+            }
+            edits.push((ASSOC.into(), ext, Set(id.clone())));
+            edits.push((open, id, Offer));
+        } else if previous[i] {
+            // Keep the class handler working if Windows still points to it.
+            edits.push((ASSOC.into(), ext, Remove));
+            edits.push((open, id, Remove));
+        }
+    }
+    if any || previous.contains(&true) {
+        edits.push((
+            REGISTERED.into(),
+            NAME.into(),
+            if any { Set(CAP.into()) } else { Remove },
+        ));
+    }
+    edits
+}
+fn apply(root: HKEY, edits: Vec<Entry>) -> Result<()> {
+    for (key, name, change) in edits {
+        let key = wide(&key);
+        let name = wide(&name);
+        // All keys below root are from the fixed plan. RegSetKeyValueW creates
+        // missing subkeys and copies the value before returning.
+        let rc = unsafe {
+            match change {
+                Change::Set(value) => {
+                    let data = wide(&value);
+                    RegSetKeyValueW(
+                        root,
+                        key.as_ptr(),
+                        name.as_ptr(),
+                        REG_SZ,
+                        data.as_ptr().cast(),
+                        (data.len() * 2) as u32,
+                    )
+                }
+                Change::Offer => {
+                    RegSetKeyValueW(root, key.as_ptr(), name.as_ptr(), REG_NONE, null(), 0)
+                }
+                Change::Remove => match RegDeleteKeyValueW(root, key.as_ptr(), name.as_ptr()) {
+                    2 | 3 => 0,
+                    n => n,
+                },
+            }
+        };
+        if rc != 0 {
+            return Err(std::io::Error::from_raw_os_error(rc as i32).to_string());
+        }
+    }
+    Ok(())
+}
+
+pub fn save(selected: Selection) -> Result<()> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    apply(HKEY_CURRENT_USER, plan(&exe, selected, registered()))?;
+    // No item pointers are used for SHCNE_ASSOCCHANGED.
+    unsafe {
+        SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, null(), null());
+    }
+    let uri = if selected.contains(&true) {
+        "ms-settings:defaultapps?registeredAppUser=Facet"
+    } else {
+        "ms-settings:defaultapps"
+    };
+    // Launch the built-in Settings page. The user confirms each default there.
+    if unsafe {
+        ShellExecuteW(
+            shell::window(),
+            null(),
+            wide(uri).as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        )
+    } as usize
+        <= 32
+    {
+        return Err("Saved. Open Default apps in Windows Settings to finish.".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_offers_selected_types() {
+        let exe = Path::new(r"C:\Folder with spaces\Facet.exe");
+        for flags in 0..16 {
+            let selected = std::array::from_fn(|i| flags & (1 << i) != 0);
+            let edits = plan(exe, selected, [false; 4]);
+            let all = format!("{edits:?}").to_ascii_lowercase();
+            assert!(!all.contains("3mf") && !all.contains("userchoice"));
+            for (i, t) in TYPES.iter().enumerate() {
+                assert_eq!(
+                    edits
+                        .iter()
+                        .any(|(k, n, _)| k == ASSOC && n == &format!(".{t}")),
+                    selected[i]
+                );
+            }
+            for (k, _, v) in edits {
+                if k.ends_with("command") {
+                    assert_eq!(
+                        v,
+                        Change::Set(r#""C:\Folder with spaces\Facet.exe" "%1""#.into())
+                    )
+                }
+            }
+        }
+    }
+    #[test]
+    #[ignore = "Uses a disposable HKCU subtree, outside the real Classes and RegisteredApplications keys"]
+    fn registration_round_trip() {
+        let id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let name = wide(&format!(r"Software\FacetQA-{}-{id}", std::process::id()));
+        let mut root = null_mut();
+        // The key is unique to this test. Only edits below that private root
+        // are exercised, without broadcasting a shell notification.
+        unsafe {
+            assert_eq!(
+                RegCreateKeyW(HKEY_CURRENT_USER, name.as_ptr(), &mut root),
+                0
+            );
+            let result = std::panic::catch_unwind(|| {
+                let exe = Path::new(r"D:\test folder\Facet.exe");
+                for selection in [
+                    [true, false, true, false],
+                    [false, true, true, true],
+                    [false; 4],
+                ] {
+                    let edits = plan(exe, selection, registered_at(root));
+                    apply(root, edits).unwrap();
+                    assert_eq!(registered_at(root), selection);
+                    for (i, t) in TYPES.iter().enumerate() {
+                        let mut bytes = 0;
+                        let key = wide(&format!(r"Software\Classes\.{t}\OpenWithProgids"));
+                        let prog = wide(&format!("FacetViewer.{t}"));
+                        assert_eq!(
+                            RegGetValueW(
+                                root,
+                                key.as_ptr(),
+                                prog.as_ptr(),
+                                RRF_RT_ANY,
+                                null_mut(),
+                                null_mut(),
+                                &mut bytes
+                            ) == 0,
+                            selection[i]
+                        );
+                        if selection[i] {
+                            let mut text = [0u16; 512];
+                            let mut size = 1024;
+                            let cmd = wide(&format!(
+                                r"Software\Classes\FacetViewer.{t}\shell\open\command"
+                            ));
+                            assert_eq!(
+                                RegGetValueW(
+                                    root,
+                                    cmd.as_ptr(),
+                                    null(),
+                                    RRF_RT_REG_SZ,
+                                    null_mut(),
+                                    text.as_mut_ptr().cast(),
+                                    &mut size
+                                ),
+                                0
+                            );
+                            assert!(text.starts_with(&wide(r#""D:\test folder\Facet.exe" "%1""#)));
+                        }
+                    }
+                }
+            });
+            RegCloseKey(root);
+            assert_eq!(RegDeleteTreeW(HKEY_CURRENT_USER, name.as_ptr()), 0);
+            result.unwrap()
+        }
+    }
+    #[test]
+    fn removal_is_scoped() {
+        let edits = plan(
+            Path::new("Facet.exe"),
+            [false; 4],
+            [true, false, false, false],
+        );
+        assert_eq!(edits.len(), 3);
+        assert!(edits.iter().all(|(_, name, v)| *v == Change::Remove
+            && [".stl", "FacetViewer.stl", NAME].contains(&name.as_str())));
+    }
+}

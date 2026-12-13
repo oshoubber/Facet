@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.ttf binary
+vendor/winit/** -text
+assets/notices.txt -text

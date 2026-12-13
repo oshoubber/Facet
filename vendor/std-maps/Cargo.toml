@@ -1,0 +1,11 @@
+[package]
+name = "nohash-hasher"
+version = "0.2.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Facet local standard library compatibility layer"
+
+[features]
+default = ["std"]
+std = []
