@@ -9,6 +9,7 @@ mod pointer;
 mod scene;
 mod shell;
 mod ui;
+mod updater;
 mod windows;
 
 use camera::Camera;
@@ -86,6 +87,8 @@ struct App {
     profile: Option<Vec<(f64, bool)>>,
     last: f64,
 
+    updates: updater::Client,
+    first_frame: bool,
     was_focused: bool,
 }
 
@@ -150,6 +153,8 @@ impl App {
             profile: trace.then(Vec::new),
             last: 0.,
 
+            updates: updater::Client::new(ctx),
+            first_frame: true,
             was_focused: false,
         })
     }
@@ -243,6 +248,11 @@ impl eframe::App for App {
         [0.; 4]
     }
     fn logic(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
+        self.updates.poll(
+            ctx,
+            self.job.is_none() && self.picker.is_none(),
+            self.model.as_ref().map(|m| m.path.as_path()),
+        );
         if let Some(rx) = &self.picker
             && let Ok(result) = rx.try_recv()
         {
@@ -285,6 +295,9 @@ impl eframe::App for App {
             ));
         }
         CentralPanel::no_frame().show(ui, |root| self.show(root, frame));
+        if std::mem::take(&mut self.first_frame) {
+            updater::handoff::startup_ready();
+        }
     }
     fn on_exit(&mut self, gl: Option<&gl::Context>) {
         if let Some(gl) = gl
@@ -306,6 +319,13 @@ impl eframe::App for App {
 fn main() {
     let started = Instant::now();
     let mut args = std::env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|s| s == "--install-update") {
+        if updater::handoff::helper(&std::env::args().collect::<Vec<_>>()).is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
+    args.next_if(|s| s == "--update-start" || s == "--update-rollback");
     let trace = args.next_if(|s| s == "--profile").is_some();
     let job = args.next().map(|file| Job::new(file.into()));
     let options = eframe::NativeOptions {

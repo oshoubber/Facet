@@ -1,7 +1,7 @@
 use crate::{App, camera::Pose, controls::*, gpu, model::TYPES, paint::*, shell, windows};
 use eframe::egui::*;
 use glam::Vec2 as V;
-use std::{f32::consts::FRAC_PI_2, sync::atomic::Ordering::Relaxed, time::Duration};
+use std::{sync::atomic::Ordering::Relaxed, time::Duration};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -13,10 +13,13 @@ pub enum Mode {
 enum Page {
     Files,
     Help,
+    About,
 }
 pub struct Dialog {
     page: Page,
     tab_position: f32,
+    visible: Page,
+    fade: f32,
     alpha: f32,
     closing: bool,
 }
@@ -37,14 +40,28 @@ impl Dialog {
     fn tabs(&mut self, ui: &Ui, bar: Rect, dt: f32, reduced: bool) {
         let ctx = ui.ctx();
         let p = ui.painter();
-        let target = if self.page == Page::Files { 0. } else { 1. };
+        let target = self.page as u8 as f32 * 0.5;
         let step = if reduced { 1. } else { dt / 0.18 };
         self.tab_position += (target - self.tab_position).clamp(-step, step);
-        let t = smooth(self.tab_position);
+        let t = self.tab_position * 2.;
+        if reduced {
+            self.visible = self.page;
+            self.fade = 1.;
+        } else if self.visible != self.page {
+            self.fade = (self.fade - dt / 0.08).max(0.);
+            if self.fade == 0. {
+                self.visible = self.page;
+            }
+        } else {
+            self.fade = (self.fade + dt / 0.14).min(1.);
+        }
+        if self.visible != self.page || self.fade < 1. {
+            ctx.request_repaint();
+        }
         p.rect_filled(bar, 12., rgb(0x0b1019));
         border(p, bar, 12., LINE);
         let inner = bar.shrink(4.);
-        let width = inner.width() / 2.;
+        let width = inner.width() / 3.;
         let slot = |offset: f32| {
             rect(
                 inner.left() + width * offset,
@@ -56,8 +73,15 @@ impl Dialog {
         p.rect_filled(slot(t), 9., rgb(0x183547));
         border(p, slot(t), 9., rgb(0x316079));
         for (page, name, ic, offset, weight) in [
-            (Page::Files, "File types", Icon::File, 0., 1. - t),
-            (Page::Help, "Controls & GPU", Icon::Info, 1., t),
+            (Page::Files, "File types", Icon::File, 0., (1. - t).max(0.)),
+            (
+                Page::Help,
+                "Controls & GPU",
+                Icon::Info,
+                1.,
+                1. - (t - 1.).abs(),
+            ),
+            (Page::About, "About", Icon::Download, 2., (t - 1.).max(0.)),
         ] {
             let area = slot(offset);
             let h = hit(ui, area, name, true);
@@ -82,7 +106,7 @@ impl Dialog {
                 self.page = page;
             }
         }
-        if self.tab_position != if self.page == Page::Files { 0. } else { 1. } {
+        if self.tab_position != self.page as u8 as f32 * 0.5 {
             ctx.request_repaint();
         }
     }
@@ -101,8 +125,14 @@ impl App {
         }
         self.was_focused = focused;
         let radius = shell::corner_radius(ctx);
-        let blocked = self.dialog.is_some() || self.picker.is_some();
-        shell::set_caption_state(blocked, self.model.is_some(), ctx.zoom_factor());
+        let updating = self.updates.modal();
+        let blocked = self.dialog.is_some() || self.picker.is_some() || updating;
+        shell::set_caption_state(
+            blocked,
+            self.model.is_some(),
+            self.updates.view.version.is_some(),
+            ctx.zoom_factor(),
+        );
         let mut ui = root.new_child(UiBuilder::new().max_rect(r).id_salt("base"));
         lock(ctx, blocked);
         ui.painter().rect_filled(r, radius, BG);
@@ -141,7 +171,14 @@ impl App {
             );
         }
         lock(ctx, false);
-        if self.dialog.is_some() {
+        if updating {
+            progress_dialog(
+                root,
+                r,
+                &self.updates,
+                self.job.is_some() || self.picker.is_some(),
+            );
+        } else if self.dialog.is_some() {
             self.overlay(root, r, dt, radius)
         }
         if crate::pointer::finish() {
@@ -225,7 +262,17 @@ impl App {
         if key(Key::Home) {
             self.camera.go(Pose::default(), now, self.reduced)
         }
-        for (axis, k) in [Key::Num1, Key::Num2, Key::Num3].into_iter().enumerate() {
+        for (axis, k) in [
+            Key::Num1,
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+        ]
+        .into_iter()
+        .enumerate()
+        {
             if key(k) {
                 self.axis(axis, now);
             }
@@ -259,16 +306,7 @@ impl App {
         );
     }
     fn axis(&mut self, axis: usize, now: f64) {
-        let (yaw, pitch) = [(0., 0.), (FRAC_PI_2, 0.), (0., FRAC_PI_2)][axis];
-        self.camera.go(
-            Pose {
-                yaw,
-                pitch,
-                ..Pose::default()
-            },
-            now,
-            self.reduced,
-        )
+        self.camera.go(Pose::axis(axis), now, self.reduced)
     }
     fn open(&mut self, ctx: &Context, page: Page) {
         self.selected = windows::registered();
@@ -276,7 +314,9 @@ impl App {
         self.alert = None;
         self.dialog = Some(Dialog {
             page,
-            tab_position: if page == Page::Files { 0. } else { 1. },
+            tab_position: page as u8 as f32 * 0.5,
+            visible: page,
+            fade: 1.,
             alpha: 0.,
             closing: false,
         });
@@ -293,6 +333,21 @@ impl App {
             C::WHITE,
         );
         label(p, pos2(66., 33.), "Facet", bold(24.), FG);
+        let mut open_left = shell::OPEN_LEFT;
+        if let Some(v) = &self.updates.view.version {
+            open_left += 46.;
+            if button(
+                ui,
+                rect(w - shell::OPEN_LEFT + 3., 16., 34., 34.),
+                "update-header",
+                &format!("Update available · v{v}"),
+                Icon::Download,
+                Look::Tool(true),
+            ) {
+                self.updates.send(crate::updater::Action::Install);
+            }
+            p.circle_filled(pos2(w - shell::OPEN_LEFT + 34., 19.), 3.5, ACC);
+        }
         if let Some(active) = &self.model {
             if w >= 612. {
                 line(p, pos2(147., 22.), pos2(147., 44.), LINE, 1.);
@@ -307,12 +362,12 @@ impl App {
                     &name,
                     font(15.),
                     SECOND,
-                    w - shell::OPEN_LEFT - 182.,
+                    w - open_left - 182.,
                 );
             }
             if button(
                 ui,
-                rect(w - shell::OPEN_LEFT, 13., 42., 40.),
+                rect(w - open_left, 13., 42., 40.),
                 "open-header",
                 "Open model  ·  Ctrl+O",
                 Icon::Folder,
@@ -538,41 +593,63 @@ impl App {
         self.toolbar(ui, r, now);
     }
     fn axes(&mut self, ui: &Ui, c: Pos2, now: f64) {
-        let basis = self.camera.pose.matrix();
         let p = ui.painter();
-        let mut dirs = [
-            (basis.y_axis, 0, "Y", "Front  ·  1", rgb(0x6fe5b4)),
-            (basis.x_axis, 1, "X", "Right  ·  2", rgb(0xff8b9f)),
-            (basis.z_axis, 2, "Z", "Top  ·  3", rgb(0x85beff)),
+        let offsets = axis_offsets(self.camera.pose);
+        let axes = [
+            (
+                rgb(0xff8b9f),
+                [("X", "Right  ·  2", 1), ("−X", "Left  ·  5", 4)],
+            ),
+            (
+                rgb(0x6fe5b4),
+                [("Y", "Back  ·  4", 3), ("−Y", "Front  ·  1", 0)],
+            ),
+            (
+                rgb(0x85beff),
+                [("Z", "Top  ·  3", 2), ("−Z", "Bottom  ·  6", 5)],
+            ),
         ];
-        dirs.sort_by(|a, b| a.0.z.total_cmp(&b.0.z));
-        for (v, _, _, _, tint) in dirs {
-            let d = vec2(v.x, -v.y) * 37.;
+        for ((tint, _), d) in axes.into_iter().zip(offsets) {
             line(p, c, c + d, tint.gamma_multiply(0.82), 1.7);
             line(p, c, c - d, tint.gamma_multiply(0.23), 1.3);
-            p.circle_filled(c - d, 3., mix(BG, tint, 0.48));
         }
-        // AccessKit may call widget_info with egui's context write-locked.
-        // Read shared state before the callback to avoid a recursive lock.
+        // Keep the tooltip below the entire gizmo and hit boxes independent of animation.
+        let bounds = Rect::from_center_size(c, vec2(104., 104.));
         let enabled = !locked(ui) && ui.is_enabled();
-        for (v, index, name, hint, tint) in dirs {
-            let at = c + vec2(v.x, -v.y) * 37.;
-            let h = hit(ui, Rect::from_center_size(at, vec2(23., 23.)), name, true);
-            h.response
-                .widget_info(|| WidgetInfo::labeled(Role::Button, enabled, hint));
-            let radius = 10. + h.hover * 2. - h.down;
-            p.circle_filled(at, radius, mix(tint, FG, h.hover * 0.4));
-            if h.focus > 0. {
-                p.circle_stroke(
-                    at,
-                    radius + 2.,
-                    Stroke::new(1., ACC.gamma_multiply(h.focus)),
-                );
-            }
-            center(p, at, name, bold(11.5), BG);
-            tooltip(ui, &h, hint);
-            if h.response.clicked() && enabled {
-                self.axis(index, now)
+        for ((tint, ends), d) in axes.into_iter().zip(offsets) {
+            for (side, (name, hint, index)) in ends.into_iter().enumerate() {
+                let negative = side == 1;
+                let at = if negative { c - d } else { c + d };
+                let h = hit(ui, Rect::from_center_size(at, vec2(23., 23.)), name, true);
+                h.response
+                    .widget_info(|| WidgetInfo::labeled(Role::Button, enabled, hint));
+                let active = h.hover.max(h.focus);
+                let (radius, fill) = if negative {
+                    (3. + 9. * active, mix(mix(BG, tint, 0.48), tint, active))
+                } else {
+                    (10. + 2. * h.hover, mix(tint, FG, h.hover * 0.4))
+                };
+                let radius = radius - h.down;
+                p.circle_filled(at, radius, fill);
+                if h.focus > 0. {
+                    p.circle_stroke(
+                        at,
+                        radius + 2.,
+                        Stroke::new(1., ACC.gamma_multiply(h.focus)),
+                    );
+                }
+                if negative {
+                    let alpha = smooth((active - 0.5) * 2.);
+                    if alpha > 0. {
+                        center(p, at, name, bold(11.), BG.gamma_multiply(alpha));
+                    }
+                } else {
+                    center(p, at, name, bold(11.5), BG);
+                }
+                tooltip_at(ui, &h, hint, bounds);
+                if h.response.clicked() && enabled {
+                    self.axis(index, now);
+                }
             }
         }
     }
@@ -830,13 +907,14 @@ impl App {
         dialog.tabs(&ui, rect(x, y + 62., width, 44.), dt, self.reduced);
         // Fade the content through the midpoint. Keep pending file choices
         // intact and prevent the outgoing page from accepting clicks.
-        let files = dialog.tab_position < 0.5;
-        let changing = files != (dialog.page == Page::Files);
+        let changing = dialog.visible != dialog.page;
         lock(ctx, dialog.closing || changing);
         let mut ui = ui.new_child(UiBuilder::new().id_salt("settings-page").max_rect(b));
-        ui.multiply_opacity(smooth((dialog.tab_position * 2. - 1.).abs()));
+        ui.multiply_opacity(smooth(dialog.fade));
         let p = ui.painter();
-        if files {
+        if dialog.visible == Page::About {
+            about(&ui, &self.updates, x, y, width);
+        } else if dialog.visible == Page::Files {
             para(
                 p,
                 pos2(x, y + 119.),
@@ -964,7 +1042,10 @@ impl App {
                 ("Pan", "Right or middle drag"),
                 ("Zoom", "Scroll or + / –"),
                 ("Fit  /  reset", "Double-click or F   /   Home"),
-                ("Front  /  right  /  top", "1   /   2   /   3"),
+                (
+                    "Front, right, top  /  opposites",
+                    "1   2   3    /    4   5   6",
+                ),
                 ("Mesh edges  /  normals", "W   /   N"),
                 ("Grid  /  perspective  /  rotate", "G   /   P   /   R"),
                 ("Settings  /  controls", "Ctrl+,   /   F1"),
@@ -997,4 +1078,200 @@ impl App {
             ctx.request_repaint();
         }
     }
+}
+
+// Separate projected ends in opposite pairs. At exact alignment the hidden
+// axis sits diagonally between the two visible axes.
+fn axis_offsets(pose: Pose) -> [Vec2; 3] {
+    let basis = pose.matrix();
+    let mut offsets = [basis.x_axis, basis.y_axis, basis.z_axis].map(|v| vec2(v.x, -v.y) * 37.);
+    for d in &mut offsets {
+        if d.length_sq() < 0.001 {
+            *d = vec2(10., -10.);
+        } else if d.length() < 13. {
+            *d = d.normalized() * 13.;
+        }
+    }
+    for (i, j) in [(0, 1), (1, 2), (0, 2)] {
+        let sign = if offsets[i].dot(offsets[j]) < 0. {
+            -1.
+        } else {
+            1.
+        };
+        let delta = offsets[i] - offsets[j] * sign;
+        let distance = delta.length();
+        if distance < 25. {
+            let direction = if distance < 0.01 {
+                offsets[i].rot90().normalized()
+            } else {
+                delta / distance
+            };
+            let shift = direction * ((25. - distance) * 0.5);
+            offsets[i] += shift;
+            offsets[j] -= shift * sign;
+        }
+    }
+    offsets
+}
+
+#[test]
+fn axis_controls_stay_reachable() {
+    for yaw in 0..72 {
+        for pitch in -18..=18 {
+            let step = std::f32::consts::PI / 36.;
+            let offsets = axis_offsets(Pose {
+                yaw: yaw as f32 * step,
+                pitch: pitch as f32 * step,
+                ..Pose::default()
+            });
+            let ends = offsets
+                .into_iter()
+                .flat_map(|d| [d, -d])
+                .collect::<Vec<_>>();
+            for (i, a) in ends.iter().enumerate() {
+                assert!(a.length() < 54.);
+                for b in &ends[..i] {
+                    assert!((*a - *b).length() > 22., "{yaw} {pitch} {a:?} {b:?}");
+                }
+            }
+        }
+    }
+}
+
+fn about(ui: &Ui, client: &crate::updater::Client, x: f32, y: f32, w: f32) {
+    use crate::updater::{Action, Phase};
+    let p = ui.painter();
+    let view = &client.view;
+    label(p, pos2(x, y + 144.), "About Facet", bold(21.), FG);
+    right(
+        p,
+        pos2(x + w, y + 144.),
+        concat!("v", env!("CARGO_PKG_VERSION")),
+        bold(15.),
+        ACC,
+    );
+    line(p, pos2(x, y + 171.), pos2(x + w, y + 171.), LINE, 1.);
+    let row = rect(x, y + 186., w, 42.);
+    let h = hit(ui, row, "automatic-update", true);
+    let enabled = !locked(ui);
+    let name = "Check for updates daily";
+    h.response
+        .widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, view.automatic, name));
+    label(p, row.left_center(), name, font(15.), mix(FG, ACC, h.hover));
+    let t = anim(ui.ctx(), h.response.id.with("auto"), view.automatic, 0.16);
+    let toggle = rect(row.right() - 44., row.center().y - 12., 44., 24.);
+    p.rect_filled(toggle, 12., mix(mix(LINE, QUIET, h.hover * 0.5), ACC, t));
+    p.circle_filled(
+        toggle.left_center() + vec2(12. + 20. * t, 0.),
+        8. - h.down,
+        mix(FG, BG, t),
+    );
+    if h.focus > 0. {
+        border(p, toggle.expand(3.), 15., ACC.gamma_multiply(h.focus));
+    }
+    if h.response.clicked() && enabled {
+        client.send(Action::Auto(!view.automatic));
+    }
+    para(
+        p,
+        pos2(x, y + 232.),
+        "Facet checks GitHub in the background. You choose when to install and restart.",
+        font(14.),
+        SECOND,
+        w,
+    );
+    let offered = view.version.as_ref();
+    let (message, color) = match &view.phase {
+        Phase::CheckFailed(e) => (e.clone(), BAD),
+        Phase::Checking => ("Checking GitHub…".into(), SECOND),
+        _ if offered.is_some() => ("Your model will reopen after the update.".into(), ACC),
+        Phase::Current => ("You’re up to date.".into(), GREEN),
+        _ => ("Updates are verified before installation.".into(), SECOND),
+    };
+    fit(p, pos2(x, y + 315.), &message, font(14.), color, w);
+    if button(
+        ui,
+        rect(x, y + 346., w, 44.),
+        "check-updates",
+        "Check for updates",
+        Icon::Reset,
+        Look::Secondary,
+    ) && view.phase != Phase::Checking
+    {
+        client.send(Action::Check);
+    }
+    if let Some(version) = offered
+        && button(
+            ui,
+            rect(x, y + 402., w, 44.),
+            "install-update",
+            &format!("Update available · v{version}"),
+            Icon::Download,
+            Look::Primary,
+        )
+    {
+        client.send(Action::Install);
+    }
+}
+
+fn progress_dialog(ui: &Ui, r: Rect, client: &crate::updater::Client, waiting: bool) {
+    use crate::updater::{Action, Phase};
+    let p = ui.painter();
+    let b = Rect::from_center_size(r.center(), vec2(448., 218.));
+    p.rect_filled(r, 0., C::from_black_alpha(175));
+    panel(p, b, 20.);
+    let x = b.left() + 25.;
+    let y = b.top();
+    let w = b.width() - 50.;
+    if let Phase::Failed(reason) = &client.view.phase {
+        label(p, pos2(x, y + 36.), "Update paused", bold(21.), FG);
+        para(p, pos2(x, y + 65.), reason, font(14.), SECOND, w);
+        if button(
+            ui,
+            rect(x, y + 151., 138., 42.),
+            "dismiss-update",
+            "Dismiss",
+            Icon::X,
+            Look::Secondary,
+        ) || ui.input(|i| i.key_pressed(Key::Escape))
+        {
+            client.send(Action::Dismiss);
+        }
+        if button(
+            ui,
+            rect(b.right() - 166., y + 151., 141., 42.),
+            "retry-update",
+            "Retry",
+            Icon::Download,
+            Look::Primary,
+        ) {
+            client.send(Action::Install);
+        }
+        return;
+    }
+    let (title, t) = match client.view.phase {
+        Phase::Downloading(n, total) if total > 0 => (
+            format!("Downloading  ·  {}%", n * 100 / total),
+            n as f32 / total as f32,
+        ),
+        Phase::Downloading(..) => ("Preparing download…".into(), 0.),
+        Phase::Verifying => ("Verifying…".into(), 1.),
+        Phase::Installing => ("Installing…".into(), 1.),
+        _ if waiting => ("Waiting for the model to finish…".into(), 1.),
+        _ => ("Restarting…".into(), 1.),
+    };
+    label(p, pos2(x, y + 41.), "Updating Facet", bold(22.), FG);
+    label(p, pos2(x, y + 87.), &title, font(15.), ACC);
+    p.rect_filled(rect(x, y + 112., w, 5.), 3., LINE);
+    if t > 0. {
+        p.rect_filled(rect(x, y + 112., w * t, 5.), 3., ACC);
+    }
+    para(
+        p,
+        pos2(x, y + 143.),
+        "Facet will restart automatically and reopen your current model.",
+        font(14.),
+        SECOND,
+        w,
+    );
 }

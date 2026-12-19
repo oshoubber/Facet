@@ -12,11 +12,11 @@ STL · OBJ · GLB · glTF · PLY · OFF · VTK · 3MF
 
 ![Facet displaying a spiral vase with 1,048,576 triangles](docs/screenshots/shaded.png)
 
-Facet opens a model straight into a framed 3D view. Drag to orbit, scroll over a detail to zoom, or click the axes to line up a view. Dimensions and triangle count stay in the corner while you inspect the surface.
+Facet opens a model straight into a framed 3D view. Drag to orbit, scroll over a detail to zoom, or click either end of an axis to line up a view. Dimensions and triangle count stay in the corner while you inspect the surface.
 
 ## Get started
 
-1. Download [Facet.exe](https://github.com/oshoubber/Facet/releases/latest/download/Facet.exe) and put it somewhere permanent. The v0.2.0 portable executable is about 8.3 MiB.
+1. Download [Facet.exe](https://github.com/oshoubber/Facet/releases/latest/download/Facet.exe) and put it somewhere permanent. The portable executable is about 9 MiB.
 2. Launch it and drop a model onto the window, press **Ctrl+O**, or pass a file path on the command line.
 3. Press **F1** for the controls and the active graphics adapter.
 
@@ -25,6 +25,12 @@ Requires 64-bit Windows on x86-64 and a hardware OpenGL 3.3 driver. Fonts, icons
 | Open a file | Inspect surface normals |
 | :---: | :---: |
 | [![Welcome screen with a metallic trefoil and an Open model button](docs/screenshots/welcome.png)](docs/screenshots/welcome.png) | [![Spiral vase with normals shown as colors](docs/screenshots/orientation.png)](docs/screenshots/orientation.png) |
+
+## Updates
+
+**Upgrading from v0.2.0 or earlier?** Download Facet.exe once and replace the old file after closing Facet. Keep it at the same path.
+
+From v0.3.0, use **Settings → About** to check manually or disable daily checks. When a newer version is available, click the download arrow to install and reopen your model. [How signed updates work](docs/updates.md)
 
 ## Features
 
@@ -79,7 +85,8 @@ See the [full measurements and test conditions](qa/RESULTS.md), including memory
 | Pan | Right drag, middle drag or Shift + left drag |
 | Zoom | Scroll, **+** or **−** |
 | Fit current angle / reset camera | Double-click or **F** / **Home** |
-| Front / right / top | **1** / **2** / **3** or click the axis labels |
+| Front / right / top | **1** / **2** / **3** or click −Y / X / Z |
+| Back / left / bottom | **4** / **5** / **6** or click Y / −X / −Z |
 | Mesh edges / normals | **W** / **N** |
 | Grid / perspective / auto-rotate | **G** / **P** / **R** |
 | Open / reload / close model | **Ctrl+O** / **F5** / **Ctrl+W** |

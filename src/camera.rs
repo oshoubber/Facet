@@ -19,6 +19,22 @@ impl Default for Pose {
     }
 }
 impl Pose {
+    pub fn axis(index: usize) -> Self {
+        // Front is viewed from -Y. Keep the original 1/2/3 shortcuts.
+        let (yaw, pitch) = [
+            (0., 0.),
+            (FRAC_PI_2, 0.),
+            (0., FRAC_PI_2),
+            (PI, 0.),
+            (-FRAC_PI_2, 0.),
+            (0., -FRAC_PI_2),
+        ][index];
+        Self {
+            yaw,
+            pitch,
+            ..Self::default()
+        }
+    }
     pub fn matrix(self) -> Mat3 {
         let (s, c) = self.yaw.sin_cos();
         let (u, v) = self.pitch.sin_cos();
@@ -88,6 +104,18 @@ impl Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn signed_axis_views() {
+        for (i, eye) in [-Vec3::Y, Vec3::X, Vec3::Z, Vec3::Y, -Vec3::X, -Vec3::Z]
+            .into_iter()
+            .enumerate()
+        {
+            let mut camera = Camera::default();
+            camera.go(Pose::axis(i), 0., false);
+            assert!(!camera.advance(0.4, 0.));
+            assert!((camera.pose.matrix() * eye - Vec3::Z).length() < 1e-5);
+        }
+    }
     #[test]
     fn cursor_anchor_stays_put() {
         let mut p = Pose::default();

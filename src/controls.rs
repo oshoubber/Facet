@@ -3,6 +3,7 @@ use eframe::egui::*;
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub enum Icon {
+    Download,
     Folder,
     File,
     Info,
@@ -50,6 +51,11 @@ pub fn icon(p: &Painter, c: Pos2, kind: Icon, size: f32, color: C) {
         p.circle_stroke(at(x, y), r * k, stroke);
     };
     match kind {
+        Icon::Download => {
+            l(12., 2., 12., 15.);
+            path(&[(6., 10.), (12., 16.), (18., 10.)]);
+            path(&[(3., 16.), (3., 21.), (21., 21.), (21., 16.)]);
+        }
         Icon::Folder => {
             path(&[
                 (3., 19.),
@@ -134,14 +140,16 @@ pub fn icon(p: &Painter, c: Pos2, kind: Icon, size: f32, color: C) {
             }
         }
         Icon::Spin => {
-            let pts = (0..=34)
-                .map(|j| {
-                    let t = -1.25 + j as f32 * 0.159;
-                    at(12. + 10. * t.cos(), 13. + 5. * t.sin())
-                })
-                .collect();
-            p.add(Shape::line(pts, stroke));
-            path(&[(15., 4.), (20., 8.), (15., 12.)]);
+            // End the orbit horizontally at the arrow tip, leaving the left side open.
+            let tip = at(10., 7.5);
+            let mut orbit = Vec::with_capacity(38);
+            for i in 0..=36 {
+                let t = i as f32 * std::f32::consts::PI / 24.;
+                orbit.push(at(12. - 9.5 * t.cos(), 13.25 + 5.75 * t.sin()));
+            }
+            orbit.push(tip);
+            p.add(Shape::line(orbit, stroke));
+            p.add(Shape::line(vec![at(14., 3.5), tip, at(14., 11.5)], stroke));
         }
         Icon::Pause => {
             for x in [6., 14.] {
@@ -267,6 +275,7 @@ pub fn button(ui: &Ui, r: Rect, id: &str, name: &str, ic: Icon, look: Look) -> b
         }
     };
     let b = r.shrink(1.15 * d);
+    let radius = if id == "update-header" { 17. } else { radius };
     p.rect_filled(b, radius, fill);
     if rim != C::TRANSPARENT {
         border(p, b, radius, rim);
@@ -314,6 +323,10 @@ pub fn button(ui: &Ui, r: Rect, id: &str, name: &str, ic: Icon, look: Look) -> b
 }
 
 pub fn tooltip(ui: &Ui, h: &Hit, name: &str) {
+    tooltip_at(ui, h, name, h.response.rect);
+}
+
+pub fn tooltip_at(ui: &Ui, h: &Hit, name: &str, r: Rect) {
     let ctx = ui.ctx();
     let a = anim(
         ctx,
@@ -326,7 +339,6 @@ pub fn tooltip(ui: &Ui, h: &Hit, name: &str) {
     }
     let mut p = ctx.layer_painter(LayerId::new(Order::Tooltip, h.response.id));
     p.set_opacity(a);
-    let r = h.response.rect;
     let w = p.layout_no_wrap(name.into(), font(13.), FG).size().x + 24.;
     let cy = if r.center().y < ui.max_rect().center().y {
         r.bottom() + 26.

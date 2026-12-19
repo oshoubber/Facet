@@ -1,5 +1,5 @@
 #Requires -Version 7.0
-param([switch]$Offline)
+param([switch]$Offline, [string]$OutputDirectory = 'dist')
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
@@ -41,10 +41,11 @@ try {
             }
         }
     }
-    New-Item -ItemType Directory -Force -Path dist | Out-Null
-    Copy-Item -LiteralPath target/release/Facet.exe -Destination dist/Facet.exe -Force
-    Get-Item -LiteralPath dist/Facet.exe | Select-Object FullName,Length
-    Get-FileHash -LiteralPath dist/Facet.exe -Algorithm SHA256 | Format-List Hash
+    $output = Join-Path $OutputDirectory "Facet.exe"
+    New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
+    Copy-Item -LiteralPath target/release/Facet.exe -Destination $output -Force
+    Get-Item -LiteralPath $output | Select-Object FullName,Length
+    Get-FileHash -LiteralPath $output -Algorithm SHA256 | Format-List Hash
 } finally {
     Pop-Location
 }

@@ -2,3 +2,4 @@
 *.ttf binary
 vendor/winit/** -text
 assets/notices.txt -text
+assets/update.pub binary

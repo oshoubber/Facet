@@ -52,6 +52,7 @@ const CORNER: f32 = 18.0;
 struct CaptionState {
     hwnd: HWND,
     has_model: bool,
+    update_available: bool,
     modal_open: bool,
     zoom: f32,
     hovered: bool,
@@ -62,6 +63,7 @@ impl CaptionState {
     const INITIAL: Self = Self {
         hwnd: std::ptr::null_mut(),
         has_model: false,
+        update_available: false,
         modal_open: false,
         zoom: 1.0,
         hovered: false,
@@ -136,7 +138,7 @@ unsafe fn arranged(hwnd: HWND) -> bool {
 }
 
 /// Keep hit testing aligned with egui's current zoom and modal input.
-pub fn set_caption_state(modal_open: bool, has_model: bool, zoom: f32) {
+pub fn set_caption_state(modal_open: bool, has_model: bool, update_available: bool, zoom: f32) {
     CAPTION.with(|cell| {
         let mut state = cell.get();
         if state.hwnd.is_null() {
@@ -144,6 +146,7 @@ pub fn set_caption_state(modal_open: bool, has_model: bool, zoom: f32) {
         }
         state.modal_open = modal_open;
         state.has_model = has_model;
+        state.update_available = update_available;
         if zoom.is_finite() && zoom > 0.0 {
             state.zoom = zoom;
         }
@@ -170,6 +173,7 @@ pub fn maximize_feedback() -> (bool, bool) {
 #[derive(Clone, Copy)]
 struct WindowMetrics {
     has_model: bool,
+    update_available: bool,
     width: i32,
     height: i32,
     dpi: u32,
@@ -230,7 +234,10 @@ fn client_hit(point: POINT, window: WindowMetrics) -> Option<u32> {
     } else {
         SETTINGS_LEFT
     };
-    if (13.0..53.0).contains(&y) && from_right > 150.0 && from_right <= tools {
+    if (13.0..53.0).contains(&y)
+        && from_right > 150.0
+        && from_right <= tools + if window.update_available { 46. } else { 0. }
+    {
         return Some(HTCLIENT);
     }
     Some(HTCAPTION)
@@ -267,6 +274,7 @@ fn native_hit(hwnd: HWND, lparam: LPARAM, screen_coordinates: bool) -> Option<u3
                 maximizable: style & WS_MAXIMIZEBOX != 0,
                 modal_open: state.modal_open,
                 has_model: state.has_model,
+                update_available: state.update_available,
             },
         )
     }
@@ -439,6 +447,7 @@ mod tests {
 
     const DEFAULT: WindowMetrics = WindowMetrics {
         has_model: false,
+        update_available: false,
         width: 1000,
         height: 680,
         dpi: 96,
@@ -585,6 +594,7 @@ mod tests {
         assert_hits(
             WindowMetrics {
                 has_model: true,
+                update_available: true,
                 ..DEFAULT
             },
             &[
