@@ -97,4 +97,4 @@ See the [full measurements and test conditions](qa/RESULTS.md), including memory
 
 Facet uses Rust, egui and OpenGL. With the Windows MSVC toolchain, Windows SDK, PowerShell 7, rustfmt, Clippy and cargo-audit installed, run `./package.ps1` from the repository root. It checks the locked dependencies, runs tests and produces `dist/Facet.exe`.
 
-[Build and verification guide](docs/BUILD.md) · [Release audit](docs/AUDIT.md) · [Dependency patches](vendor/README.md) · [Third-party notices](assets/notices.txt)
+[Build and verification guide](docs/BUILD.md) · [Release audit](docs/AUDIT.md) · [Dependency patches](vendor/README.md) · [Third-party notices](assets/notices.txt) · [Privacy](store/PRIVACY.md) · [Store build](store/README.md)

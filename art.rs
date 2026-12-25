@@ -80,5 +80,26 @@ pub fn generate() -> PathBuf {
     ico.extend(images);
     let path = dir.join("facet.ico");
     fs::write(&path, ico).unwrap();
+    // Reuse the native icon geometry, including at high DPI, without resampling the ICO.
+    #[cfg(not(feature = "portable"))]
+    {
+        for scale in [100, 125, 150, 200, 400] {
+            for (name, size) in [
+                ("Square44x44Logo", 44),
+                ("Square150x150Logo", 150),
+                ("StoreLogo", 50),
+            ] {
+                fs::write(
+                    dir.join(format!("{name}.scale-{scale}.png")),
+                    mark((size * scale + 50) / 100),
+                )
+                .unwrap();
+            }
+        }
+        for size in [16, 20, 24, 32, 40, 48, 64, 96, 256] {
+            let name = format!("Square44x44Logo.targetsize-{size}_altform-unplated.png");
+            fs::write(dir.join(name), mark(size)).unwrap();
+        }
+    }
     path
 }

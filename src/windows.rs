@@ -3,14 +3,18 @@ use crate::{
     model::{NAMES, Result, TYPES},
     shell,
 };
+#[cfg(feature = "portable")]
+use std::path::Path;
 use std::{
     ffi::OsString,
     os::windows::ffi::OsStringExt,
-    path::{Path, PathBuf},
+    path::PathBuf,
     ptr::{null, null_mut},
 };
+#[cfg(feature = "portable")]
+use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::{
-    System::{Com::*, Registry::*},
+    System::Com::*,
     UI::{Controls::Dialogs::*, Shell::*, WindowsAndMessaging::*},
 };
 
@@ -84,15 +88,21 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 
+#[cfg(feature = "portable")]
 const CAP: &str = r"Software\FacetViewer\Capabilities";
+#[cfg(feature = "portable")]
 const REGISTERED: &str = r"Software\RegisteredApplications";
+#[cfg(feature = "portable")]
 const NAME: &str = "Facet";
+#[cfg(feature = "portable")]
 const ASSOC: &str = r"Software\FacetViewer\Capabilities\FileAssociations";
 pub type Selection = [bool; TYPES.len()];
 
+#[cfg(feature = "portable")]
 pub fn registered() -> Selection {
     registered_at(HKEY_CURRENT_USER)
 }
+#[cfg(feature = "portable")]
 fn registered_at(root: HKEY) -> Selection {
     TYPES.map(|ext| {
         let mut buf = [0u16; 128];
@@ -137,14 +147,17 @@ pub fn defaults() -> Selection {
     })
 }
 
+#[cfg(feature = "portable")]
 #[derive(Debug, PartialEq)]
 enum Change {
     Set(String),
     Offer,
     Remove,
 }
+#[cfg(feature = "portable")]
 type Entry = (String, String, Change);
 
+#[cfg(feature = "portable")]
 fn plan(exe: &Path, selected: Selection, previous: Selection) -> Vec<Entry> {
     use Change::*;
     let mut edits = vec![];
@@ -192,6 +205,7 @@ fn plan(exe: &Path, selected: Selection, previous: Selection) -> Vec<Entry> {
     }
     edits
 }
+#[cfg(feature = "portable")]
 fn apply(root: HKEY, edits: Vec<Entry>) -> Result<()> {
     for (key, name, change) in edits {
         let key = wide(&key);
@@ -227,6 +241,7 @@ fn apply(root: HKEY, edits: Vec<Entry>) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "portable")]
 pub fn save(selected: Selection) -> Result<()> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     apply(HKEY_CURRENT_USER, plan(&exe, selected, registered()))?;
@@ -239,6 +254,15 @@ pub fn save(selected: Selection) -> Result<()> {
     } else {
         "ms-settings:defaultapps"
     };
+    launch_defaults(uri)
+}
+
+#[cfg(not(feature = "portable"))]
+pub fn open_defaults() -> Result<()> {
+    launch_defaults("ms-settings:defaultapps")
+}
+
+fn launch_defaults(uri: &str) -> Result<()> {
     // Launch the built-in Settings page. The user confirms each default there.
     if unsafe {
         ShellExecuteW(
@@ -252,12 +276,12 @@ pub fn save(selected: Selection) -> Result<()> {
     } as usize
         <= 32
     {
-        return Err("Saved. Open Default apps in Windows Settings to finish.".into());
+        return Err("Open Default apps in Windows Settings to finish.".into());
     }
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "portable"))]
 mod tests {
     use super::*;
     #[test]

@@ -125,14 +125,12 @@ impl App {
         }
         self.was_focused = focused;
         let radius = shell::corner_radius(ctx);
-        let updating = self.updates.modal();
+        #[cfg(feature = "portable")]
+        let (updating, offered) = (self.updates.modal(), self.updates.view.version.is_some());
+        #[cfg(not(feature = "portable"))]
+        let (updating, offered) = (false, false);
         let blocked = self.dialog.is_some() || self.picker.is_some() || updating;
-        shell::set_caption_state(
-            blocked,
-            self.model.is_some(),
-            self.updates.view.version.is_some(),
-            ctx.zoom_factor(),
-        );
+        shell::set_caption_state(blocked, self.model.is_some(), offered, ctx.zoom_factor());
         let mut ui = root.new_child(UiBuilder::new().max_rect(r).id_salt("base"));
         lock(ctx, blocked);
         ui.painter().rect_filled(r, radius, BG);
@@ -171,6 +169,7 @@ impl App {
             );
         }
         lock(ctx, false);
+        #[cfg(feature = "portable")]
         if updating {
             progress_dialog(
                 root,
@@ -178,7 +177,8 @@ impl App {
                 &self.updates,
                 self.job.is_some() || self.picker.is_some(),
             );
-        } else if self.dialog.is_some() {
+        }
+        if !updating && self.dialog.is_some() {
             self.overlay(root, r, dt, radius)
         }
         if crate::pointer::finish() {
@@ -309,7 +309,10 @@ impl App {
         self.camera.go(Pose::axis(axis), now, self.reduced)
     }
     fn open(&mut self, ctx: &Context, page: Page) {
-        self.selected = windows::registered();
+        #[cfg(feature = "portable")]
+        {
+            self.selected = windows::registered();
+        }
         self.defaults = windows::defaults();
         self.alert = None;
         self.dialog = Some(Dialog {
@@ -333,9 +336,9 @@ impl App {
             C::WHITE,
         );
         label(p, pos2(66., 33.), "Facet", bold(24.), FG);
-        let mut open_left = shell::OPEN_LEFT;
-        if let Some(v) = &self.updates.view.version {
-            open_left += 46.;
+        let open_left = shell::OPEN_LEFT;
+        #[cfg(feature = "portable")]
+        let open_left = if let Some(v) = &self.updates.view.version {
             if button(
                 ui,
                 rect(w - shell::OPEN_LEFT + 3., 16., 34., 34.),
@@ -347,7 +350,10 @@ impl App {
                 self.updates.send(crate::updater::Action::Install);
             }
             p.circle_filled(pos2(w - shell::OPEN_LEFT + 34., 19.), 3.5, ACC);
-        }
+            open_left + 46.
+        } else {
+            open_left
+        };
         if let Some(active) = &self.model {
             if w >= 612. {
                 line(p, pos2(147., 22.), pos2(147., 44.), LINE, 1.);
@@ -913,12 +919,19 @@ impl App {
         ui.multiply_opacity(smooth(dialog.fade));
         let p = ui.painter();
         if dialog.visible == Page::About {
+            #[cfg(feature = "portable")]
             about(&ui, &self.updates, x, y, width);
+            #[cfg(not(feature = "portable"))]
+            store_about(&ui, x, y, width);
         } else if dialog.visible == Page::Files {
             para(
                 p,
                 pos2(x, y + 119.),
-                "Choose where Facet appears in Open with. Confirm each default in Windows Settings.",
+                if cfg!(not(feature = "portable")) {
+                    "Facet appears in Open with for these formats. Choose your defaults in Windows Settings."
+                } else {
+                    "Choose where Facet appears in Open with. Confirm each default in Windows Settings."
+                },
                 font(14.),
                 SECOND,
                 width,
@@ -931,45 +944,66 @@ impl App {
                     w,
                     42.,
                 );
-                let h = hit(&ui, row, t, true);
-                let value = &mut self.selected[i];
                 let name = crate::model::NAMES[i];
-                h.response.widget_info(|| {
-                    WidgetInfo::selected(
-                        Role::CheckBox,
-                        !dialog.closing && !changing,
-                        *value,
-                        format!("{t} {name}"),
-                    )
-                });
-                if h.response.clicked() && !dialog.closing && !changing {
-                    *value = !*value;
-                    self.alert = None;
-                }
-                let on = anim(ctx, h.response.id.with("selected"), *value, 0.16);
-                let fill = mix(
-                    mix(rgb(0x191f2c), rgb(0x162c39), on),
-                    rgb(0x23394c),
-                    h.hover * 0.52,
-                );
-                let row = row.shrink(0.9 * h.down);
-                p.rect_filled(row, 11., fill);
-                border(p, row, 11., mix(mix(LINE, rgb(0x38637b), on), ACC, h.focus));
-                let check =
-                    Rect::from_center_size(row.left_center() + vec2(23., 0.), vec2(18., 18.));
-                p.rect_filled(check, 5., mix(rgb(0x0c101a), ACC, on));
-                border(p, check, 5., mix(QUIET, ACC, on.max(h.hover)));
-                icon(p, check.center(), Icon::Check, 14., BG.gamma_multiply(on));
+                #[cfg(feature = "portable")]
+                let (indent, ink) = {
+                    let h = hit(&ui, row, t, true);
+                    let value = &mut self.selected[i];
+                    h.response.widget_info(|| {
+                        WidgetInfo::selected(
+                            Role::CheckBox,
+                            !dialog.closing && !changing,
+                            *value,
+                            format!("{t} {name}"),
+                        )
+                    });
+                    if h.response.clicked() && !dialog.closing && !changing {
+                        *value = !*value;
+                        self.alert = None;
+                    }
+                    let on = anim(ctx, h.response.id.with("selected"), *value, 0.16);
+                    let fill = mix(
+                        mix(rgb(0x191f2c), rgb(0x162c39), on),
+                        rgb(0x23394c),
+                        h.hover * 0.52,
+                    );
+                    let row = row.shrink(0.9 * h.down);
+                    p.rect_filled(row, 11., fill);
+                    border(p, row, 11., mix(mix(LINE, rgb(0x38637b), on), ACC, h.focus));
+                    let check =
+                        Rect::from_center_size(row.left_center() + vec2(23., 0.), vec2(18., 18.));
+                    p.rect_filled(check, 5., mix(rgb(0x0c101a), ACC, on));
+                    border(p, check, 5., mix(QUIET, ACC, on.max(h.hover)));
+                    icon(p, check.center(), Icon::Check, 14., BG.gamma_multiply(on));
+                    (47., mix(FG, ACC, on))
+                };
+                #[cfg(not(feature = "portable"))]
+                let (indent, ink) = {
+                    p.rect_filled(row, 11., rgb(0x191f2c));
+                    border(p, row, 11., LINE);
+                    icon(
+                        p,
+                        row.left_center() + vec2(22., 0.),
+                        if self.defaults[i] {
+                            Icon::Check
+                        } else {
+                            Icon::File
+                        },
+                        18.,
+                        if self.defaults[i] { GREEN } else { QUIET },
+                    );
+                    (43., ACC)
+                };
                 label(
                     p,
-                    row.left_center() + vec2(47., 0.),
+                    row.left_center() + vec2(indent, 0.),
                     &if *t == "gltf" {
                         "glTF".into()
                     } else {
                         t.to_ascii_uppercase()
                     },
                     bold(14.5),
-                    mix(FG, ACC, on),
+                    ink,
                 );
                 if self.defaults[i] {
                     right(
@@ -1001,7 +1035,11 @@ impl App {
                 label(
                     p,
                     pos2(x, y + 373.),
-                    "Keep Facet.exe in place after registering.",
+                    if cfg!(not(feature = "portable")) {
+                        "Search Default apps by extension, such as .stl."
+                    } else {
+                        "Keep Facet.exe in place after registering."
+                    },
                     font(13.),
                     QUIET,
                 );
@@ -1010,7 +1048,11 @@ impl App {
                 &ui,
                 rect(x, y + 402., 99., 45.),
                 "cancel-types",
-                "Cancel",
+                if cfg!(not(feature = "portable")) {
+                    "Close"
+                } else {
+                    "Cancel"
+                },
                 Icon::X,
                 Look::Secondary,
             ) {
@@ -1020,11 +1062,19 @@ impl App {
                 &ui,
                 rect(b.right() - 272., y + 402., 245., 45.),
                 "apply-types",
-                "Save and open Settings",
+                if cfg!(not(feature = "portable")) {
+                    "Open Default apps"
+                } else {
+                    "Save and open Settings"
+                },
                 Icon::Arrow,
                 Look::Primary,
             ) {
-                match windows::save(self.selected) {
+                #[cfg(feature = "portable")]
+                let result = windows::save(self.selected);
+                #[cfg(not(feature = "portable"))]
+                let result = windows::open_defaults();
+                match result {
                     Ok(()) => {
                         self.defaults = windows::defaults();
                         self.alert = None;
@@ -1138,6 +1188,37 @@ fn axis_controls_stay_reachable() {
     }
 }
 
+#[cfg(not(feature = "portable"))]
+fn store_about(ui: &Ui, x: f32, y: f32, w: f32) {
+    let p = ui.painter();
+    label(p, pos2(x, y + 144.), "Facet", bold(21.), FG);
+    right(
+        p,
+        pos2(x + w, y + 144.),
+        concat!("v", env!("CARGO_PKG_VERSION")),
+        bold(15.),
+        ACC,
+    );
+    line(p, pos2(x, y + 171.), pos2(x + w, y + 171.), LINE, 1.);
+    for (offset, title, text) in [
+        (
+            202.,
+            "Microsoft Store edition",
+            "Updates are managed by the Microsoft Store. Open Library in the Store to check for new versions.",
+        ),
+        (
+            311.,
+            "Your privacy",
+            "Facet reads models and textures locally. It does not upload your files, collect analytics or require a Facet account.",
+        ),
+    ] {
+        label(p, pos2(x, y + offset), title, bold(16.), FG);
+        para(p, pos2(x, y + offset + 18.), text, font(14.), SECOND, w);
+    }
+    label(p, pos2(x, y + 429.), "Almantix", bold(14.), ACC);
+}
+
+#[cfg(feature = "portable")]
 fn about(ui: &Ui, client: &crate::updater::Client, x: f32, y: f32, w: f32) {
     use crate::updater::{Action, Phase};
     let p = ui.painter();
@@ -1214,6 +1295,7 @@ fn about(ui: &Ui, client: &crate::updater::Client, x: f32, y: f32, w: f32) {
     }
 }
 
+#[cfg(feature = "portable")]
 fn progress_dialog(ui: &Ui, r: Rect, client: &crate::updater::Client, waiting: bool) {
     use crate::updater::{Action, Phase};
     let p = ui.painter();

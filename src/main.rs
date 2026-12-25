@@ -9,6 +9,7 @@ mod pointer;
 mod scene;
 mod shell;
 mod ui;
+#[cfg(feature = "portable")]
 mod updater;
 mod windows;
 
@@ -80,6 +81,7 @@ struct App {
     perspective: bool,
     reduced: bool,
     dialog: Option<Dialog>,
+    #[cfg(feature = "portable")]
     selected: windows::Selection,
     defaults: windows::Selection,
     alert: Option<(String, f64)>,
@@ -87,7 +89,9 @@ struct App {
     profile: Option<Vec<(f64, bool)>>,
     last: f64,
 
+    #[cfg(feature = "portable")]
     updates: updater::Client,
+    #[cfg(feature = "portable")]
     first_frame: bool,
     was_focused: bool,
 }
@@ -146,6 +150,7 @@ impl App {
             perspective: false,
             reduced,
             dialog: None,
+            #[cfg(feature = "portable")]
             selected: windows::Selection::default(),
             defaults: windows::Selection::default(),
             alert: None,
@@ -153,7 +158,9 @@ impl App {
             profile: trace.then(Vec::new),
             last: 0.,
 
+            #[cfg(feature = "portable")]
             updates: updater::Client::new(ctx),
+            #[cfg(feature = "portable")]
             first_frame: true,
             was_focused: false,
         })
@@ -248,6 +255,7 @@ impl eframe::App for App {
         [0.; 4]
     }
     fn logic(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
+        #[cfg(feature = "portable")]
         self.updates.poll(
             ctx,
             self.job.is_none() && self.picker.is_none(),
@@ -295,6 +303,7 @@ impl eframe::App for App {
             ));
         }
         CentralPanel::no_frame().show(ui, |root| self.show(root, frame));
+        #[cfg(feature = "portable")]
         if std::mem::take(&mut self.first_frame) {
             updater::handoff::startup_ready();
         }
@@ -319,12 +328,14 @@ impl eframe::App for App {
 fn main() {
     let started = Instant::now();
     let mut args = std::env::args_os().skip(1).peekable();
+    #[cfg(feature = "portable")]
     if args.peek().is_some_and(|s| s == "--install-update") {
         if updater::handoff::helper(&std::env::args().collect::<Vec<_>>()).is_err() {
             std::process::exit(1);
         }
         return;
     }
+    #[cfg(feature = "portable")]
     args.next_if(|s| s == "--update-start" || s == "--update-rollback");
     let trace = args.next_if(|s| s == "--profile").is_some();
     let job = args.next().map(|file| Job::new(file.into()));

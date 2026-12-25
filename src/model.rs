@@ -16,6 +16,22 @@ use std::{
 pub type Result<T> = std::result::Result<T, String>;
 // Only individually registrable extensions. Gzip is a wrapper and MTL is a sidecar.
 pub const TYPES: [&str; 8] = ["stl", "obj", "glb", "gltf", "ply", "off", "vtk", "3mf"];
+
+#[test]
+fn packaged_open_with_matches_viewer() {
+    let mut reader = quick_xml::Reader::from_str(include_str!("../store/AppxManifest.xml"));
+    let mut types = Vec::new();
+    loop {
+        match reader.read_event().unwrap() {
+            quick_xml::events::Event::Start(e) if e.local_name().as_ref() == "FileType" => {
+                types.push(reader.read_text(e.name()).unwrap().into_inner());
+            }
+            quick_xml::events::Event::Eof => break,
+            _ => (),
+        }
+    }
+    assert_eq!(types, TYPES.map(|ext| format!(".{ext}")));
+}
 pub const NAMES: [&str; TYPES.len()] = [
     "Stereolithography",
     "Wavefront",

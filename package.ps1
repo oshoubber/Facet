@@ -1,5 +1,5 @@
 #Requires -Version 7.0
-param([switch]$Offline, [string]$OutputDirectory = 'dist')
+param([switch]$Offline, [string]$OutputDirectory = 'dist', [switch]$Store)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
@@ -13,8 +13,10 @@ try {
     }
     Invoke-FacetCargo fmt --all '--' --check
     & "$PSScriptRoot/notices.ps1"
-    Invoke-FacetCargo clippy --locked --offline --workspace --all-targets '--' -D warnings
-    Invoke-FacetCargo test --locked --offline --workspace
+    $edition = @()
+    if ($Store) { $edition = @('--no-default-features', '--target-dir', 'target/msix') }
+    Invoke-FacetCargo clippy @edition --locked --offline --workspace --all-targets '--' -D warnings
+    Invoke-FacetCargo test @edition --locked --offline --workspace
     # Rust panic locations can reveal names of home and checkout directories.
     # Pass each compiler argument separately so spaces in either path are safe.
     $originalFlags = $env:CARGO_ENCODED_RUSTFLAGS
@@ -26,11 +28,14 @@ try {
             "--remap-path-prefix=$cargoHome=/cargo",
             "--remap-path-prefix=$PSScriptRoot=/facet")
         $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]31
-        Invoke-FacetCargo build --locked --offline --release
+        $build = Invoke-FacetCargo build @edition --locked --offline --release --message-format=json-render-diagnostics |
+            ConvertFrom-Json | Where-Object { $_.package_id -like '*#facet-viewer@*' }
     } finally {
         $env:CARGO_ENCODED_RUSTFLAGS = $originalFlags
     }
-    $exe = [IO.File]::ReadAllBytes((Resolve-Path 'target/release/Facet.exe').Path)
+    $binary = ($build | Where-Object executable).executable
+    if (!$binary -or (Split-Path $binary -Leaf) -cne 'Facet.exe') {throw "Facet binary missing from Cargo output"}
+    $exe = [IO.File]::ReadAllBytes($binary)
     foreach ($encoding in [Text.Encoding]::ASCII, [Text.Encoding]::UTF8, [Text.Encoding]::Unicode) {
         $text = $encoding.GetString($exe)
         foreach ($root in $roots) {
@@ -41,9 +46,13 @@ try {
             }
         }
     }
+    if ($Store) {
+        & ./store/pack.ps1 -Binary $binary -ArtDirectory ($build | Where-Object out_dir).out_dir -OutputDirectory (Join-Path $OutputDirectory 'store')
+        return
+    }
     $output = Join-Path $OutputDirectory "Facet.exe"
     New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
-    Copy-Item -LiteralPath target/release/Facet.exe -Destination $output -Force
+    Copy-Item -LiteralPath $binary -Destination $output -Force
     Get-Item -LiteralPath $output | Select-Object FullName,Length
     Get-FileHash -LiteralPath $output -Algorithm SHA256 | Format-List Hash
 } finally {
