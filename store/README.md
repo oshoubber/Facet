@@ -33,3 +33,43 @@ This opens test windows using the extracted executable and generated models. It 
 Use a development-signed copy in an isolated Windows environment with hardware OpenGL. Check Start menu launch, Explorer activation with spaces in paths, companion textures, default app selection, keyboard access, screen reader behavior and clean removal. Run the Windows App Certification Kit from an elevated test session. Keep certificates and private keys out of the repository.
 
 [Privacy policy](PRIVACY.md) · [Store listing](listing.md) · [Microsoft’s MSIX readiness checklist](https://learn.microsoft.com/en-us/windows/apps/publish/store-readiness-checklist) · [Package version rules](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/app-package-requirements)
+
+## Store updates from GitHub Actions
+
+The [Microsoft Store workflow](../.github/workflows/store.yml) runs after the portable
+workflow succeeds on main. It only builds a release when that commit matches the
+latest stable GitHub tag. A separate Windows job builds the MSIX without Store
+credentials. The package and checksum are Actions artifacts for seven days.
+The portable release stays independent.
+
+### One-time configuration
+
+1. Wait for product `9P7CVNHPFHWZ` to be published. Link an Entra tenant to
+   Partner Center and register a dedicated publishing application with the
+   [Store submission API permissions](https://learn.microsoft.com/windows/uwp/monetize/create-and-manage-submissions-using-windows-store-services).
+   Limit who can edit workflows on main. The publishing role can have account-wide access.
+2. Configure a GitHub Actions federated credential in that application. Use issuer
+   `https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange`,
+   and the exact subject for `oshoubber/Facet` on `refs/heads/main`. Check the
+   [subject format](https://docs.github.com/actions/reference/security/oidc)
+   for immutable repository IDs. Never use a pull request or wildcard subject.
+3. Set repository Actions variables `STORE_TENANT_ID` and `STORE_CLIENT_ID`.
+   Set `STORE_MODE=check` and run **Microsoft Store → Run workflow → sync** on main.
+   This reads the published base price tier. Compare the same submission in Partner
+   Center with the expected US price of $2.99. Only then set `STORE_PRICE_ID`
+   to that exact tier. Never guess it. If Microsoft returns Base, Free, no usable
+   tier, or custom market prices, use Partner Center for updates.
+4. Set `STORE_MODE=draft` for the first new version. Review the uploaded draft and
+   pricing without editing the draft in Partner Center. The repository owner can
+   run **approve** with the exact submission ID while the same release is current.
+   This requests certification and immediate release on approval. After confirming
+   publication, set `STORE_MODE=auto` for future releases.
+
+With `auto`, a daily check also picks up the latest stable version after a busy
+certification queue clears. Review any failed or interrupted draft in Partner
+Center. The workflow never deletes or adopts an existing submission automatically.
+Use **sync** to retry the current release. To pause future uploads, set
+`STORE_MODE=build` (the default). Manual **build** checks out main and only
+produces an artifact. No mode change cancels a submission already sent.
+
+Run `node --test store/submit.test.mjs` to exercise the submission rules offline.
