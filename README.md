@@ -16,7 +16,7 @@ Facet opens a model straight into a framed 3D view. Drag to orbit, scroll over a
 
 ## Get started
 
-1. Download [Facet.exe](https://github.com/oshoubber/Facet/releases/latest/download/Facet.exe) and put it somewhere permanent. The portable executable is about 9 MiB.
+1. Download [Facet.exe](https://github.com/oshoubber/Facet/releases/latest/download/Facet.exe) and put it somewhere permanent. The portable executable is about 9.5 MiB.
 2. Launch it and drop a model onto the window, press **Ctrl+O**, or pass a file path on the command line.
 3. Press **F1** for the controls and the active graphics adapter.
 
@@ -34,10 +34,13 @@ From v0.3.0, use **Settings → About** to check manually or disable daily check
 
 ## Features
 
+- **Measure a part.** Press **M** to pick two points. Snap to edges and corners, click the opposite marker on a circular rim for its diameter, or drag a marker to adjust it. Settings → Units labels unitless files in millimeters by default. Changing the label preserves the original coordinates.
+- **Look inside.** Press **S** to section the model along X, Y or Z. Drag the plane or enter an offset. Switching to Measure restores the full model.
+
 - **Inspect the mesh.** Switch between shaded surfaces, triangle edges and normals. Toggle the floor grid, perspective and automatic rotation independently.
 - **Keep your place.** Zoom toward the pointer, pan with the middle or right button, or double-click to fit the current angle. Reload a changed file with F5.
 - **Compare models.** Each launch opens a separate window. A failed import leaves the previous model in view.
-- **Stay idle.** After motion settles, hovering a button reuses the cached viewport. Moving across a stationary model requires no new frames. Minimizing the window pauses automatic rotation.
+- **Stay idle.** After motion settles, hovering a button reuses the cached viewport. Moving across a stationary model outside interactive targets requires no new frames. Minimizing the window pauses automatic rotation.
 
 ## File support
 

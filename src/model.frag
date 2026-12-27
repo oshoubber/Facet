@@ -4,8 +4,10 @@ in vec4 tint;
 in vec2 uv;
 uniform float hero, mesh, normals, textured, material, perspective, alpha_cutoff;
 uniform sampler2D albedo;
+uniform vec4 cut;
 out vec4 frag;
 void main(){
+    if(dot(cut,vec4(local,1.)) > 1e-7) discard;
     vec3 N=normalize(n);
     vec3 V=normalize(vec3(-point.xy*perspective,1.-point.z*perspective));
     if(dot(N,V)<0.) N=-N;

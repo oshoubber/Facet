@@ -2,12 +2,15 @@
 mod camera;
 mod controls;
 mod gpu;
+mod inspection;
 mod knot;
 mod model;
 mod paint;
 mod pointer;
 mod scene;
 mod shell;
+mod snap;
+mod stl;
 mod ui;
 #[cfg(feature = "portable")]
 mod updater;
@@ -64,6 +67,8 @@ struct Active {
     triangles: String,
     size: String,
     loaded: Instant,
+    tools: inspection::Inspection,
+    handles: ui::Handles,
 }
 
 struct App {
@@ -79,6 +84,7 @@ struct App {
     mode: Mode,
     grid: bool,
     perspective: bool,
+    default_unit: &'static str,
     reduced: bool,
     dialog: Option<Dialog>,
     #[cfg(feature = "portable")]
@@ -148,6 +154,7 @@ impl App {
             mode: Mode::Shaded,
             grid: true,
             perspective: false,
+            default_unit: inspection::load_unit(),
             reduced,
             dialog: None,
             #[cfg(feature = "portable")]
@@ -212,16 +219,11 @@ impl App {
         {
             "glb" | "gltf" => "m",
             "3mf" => "mm",
-            _ => "units",
+            _ => "",
         };
-        let dim = |x: f32| {
-            if x < 0.1 && x > 0. {
-                format!("{x:.4}")
-            } else {
-                format!("{x:.2}")
-            }
-        };
-        let size = format!("{} × {} × {} {unit}", dim(size.x), dim(size.y), dim(size.z));
+        let mut tools = inspection::Inspection::new(size, m.radius, unit);
+        tools.set_default_unit(self.default_unit);
+        let size = tools.dimensions();
         self.pipeline
             .lock()
             .map_err(|_| "Renderer unavailable.")?
@@ -241,6 +243,8 @@ impl App {
             },
             size,
             loaded: Instant::now(),
+            tools,
+            handles: Default::default(),
         });
         self.camera = Camera::default();
         self.welcome_tilt = glam::Vec2::ZERO;

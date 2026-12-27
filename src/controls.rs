@@ -3,6 +3,8 @@ use eframe::egui::*;
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub enum Icon {
+    Section,
+    Measure,
     Download,
     Folder,
     File,
@@ -51,6 +53,18 @@ pub fn icon(p: &Painter, c: Pos2, kind: Icon, size: f32, color: C) {
         p.circle_stroke(at(x, y), r * k, stroke);
     };
     match kind {
+        Icon::Section => {
+            path(&[(5., 10.), (5., 6.), (12., 2.), (19., 6.), (19., 10.)]);
+            path(&[(5., 15.), (5., 18.), (12., 22.), (19., 18.), (19., 15.)]);
+            path(&[(2., 12.), (12., 7.), (22., 12.), (12., 17.), (2., 12.)]);
+        }
+        Icon::Measure => {
+            path(&[(2., 16.), (16., 2.), (22., 8.), (8., 22.), (2., 16.)]);
+            for i in [6., 10., 14.] {
+                let s = if i == 10. { 3.5 } else { 2. };
+                l(i, 18. - i, i + s, 18. - i + s);
+            }
+        }
         Icon::Download => {
             l(12., 2., 12., 15.);
             path(&[(6., 10.), (12., 16.), (18., 10.)]);
@@ -167,18 +181,20 @@ pub fn icon(p: &Painter, c: Pos2, kind: Icon, size: f32, color: C) {
             ring(12., 12., 3.6);
         }
         Icon::Camera => {
-            path(&[
-                (3., 6.),
-                (13., 3.),
-                (21., 6.),
-                (21., 18.),
-                (13., 21.),
-                (3., 18.),
-                (3., 6.),
-                (12., 9.),
-                (21., 6.),
-            ]);
-            l(12., 9., 12., 21.);
+            // Three visible faces with one shared center and aligned vertices.
+            p.add(Shape::closed_line(
+                vec![
+                    at(12., 2.),
+                    at(21., 7.),
+                    at(21., 17.),
+                    at(12., 22.),
+                    at(3., 17.),
+                    at(3., 7.),
+                ],
+                stroke,
+            ));
+            path(&[(3., 7.), (12., 12.), (21., 7.)]);
+            l(12., 12., 12., 22.);
         }
         Icon::Reset => {
             let pts = (0..=32)
@@ -383,6 +399,9 @@ pub fn setup(ctx: &Context, reduced: bool) {
     ctx.set_theme(Theme::Dark);
     ctx.global_style_mut(|s| {
         s.visuals = Visuals::dark();
+        // Keep small DM Sans strokes from looking too heavy on the dark background.
+        s.visuals.text_options.color_transfer_function =
+            epaint::FontColorTransferFunction::Gamma(0.78);
         s.interaction.interact_radius = 0.;
         s.animation_time = if reduced { 0. } else { 0.14 };
         s.visuals.panel_fill = BG;

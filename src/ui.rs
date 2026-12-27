@@ -1,6 +1,8 @@
 use crate::{App, camera::Pose, controls::*, gpu, model::TYPES, paint::*, shell, windows};
 use eframe::egui::*;
 use glam::Vec2 as V;
+mod inspection;
+pub(crate) use inspection::Handles;
 use std::{sync::atomic::Ordering::Relaxed, time::Duration};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -12,6 +14,7 @@ pub enum Mode {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Files,
+    Units,
     Help,
     About,
 }
@@ -40,10 +43,10 @@ impl Dialog {
     fn tabs(&mut self, ui: &Ui, bar: Rect, dt: f32, reduced: bool) {
         let ctx = ui.ctx();
         let p = ui.painter();
-        let target = self.page as u8 as f32 * 0.5;
-        let step = if reduced { 1. } else { dt / 0.18 };
+        let target = self.page as u8 as f32;
+        let step = if reduced { 3. } else { dt / 0.075 };
         self.tab_position += (target - self.tab_position).clamp(-step, step);
-        let t = self.tab_position * 2.;
+        let t = self.tab_position;
         if reduced {
             self.visible = self.page;
             self.fade = 1.;
@@ -61,29 +64,23 @@ impl Dialog {
         p.rect_filled(bar, 12., rgb(0x0b1019));
         border(p, bar, 12., LINE);
         let inner = bar.shrink(4.);
-        let width = inner.width() / 3.;
-        let slot = |offset: f32| {
-            rect(
-                inner.left() + width * offset,
-                inner.top(),
-                width,
-                inner.height(),
-            )
+        let slot = |index: usize| {
+            let stops = [0., 0.25, 0.45, 0.78, 1.];
+            let edge = |i: usize| inner.left() + inner.width() * stops[i];
+            Rect::from_x_y_ranges(edge(index)..=edge(index + 1), inner.y_range())
         };
-        p.rect_filled(slot(t), 9., rgb(0x183547));
-        border(p, slot(t), 9., rgb(0x316079));
-        for (page, name, ic, offset, weight) in [
-            (Page::Files, "File types", Icon::File, 0., (1. - t).max(0.)),
-            (
-                Page::Help,
-                "Controls & GPU",
-                Icon::Info,
-                1.,
-                1. - (t - 1.).abs(),
-            ),
-            (Page::About, "About", Icon::Download, 2., (t - 1.).max(0.)),
+        let i = (t.floor() as usize).min(2);
+        let active = slot(i).lerp_towards(&slot(i + 1), t - i as f32);
+        p.rect_filled(active, 9., rgb(0x183547));
+        border(p, active, 9., rgb(0x316079));
+        for (page, name, ic) in [
+            (Page::Files, "File types", Icon::File),
+            (Page::Units, "Units", Icon::Measure),
+            (Page::Help, "Controls & GPU", Icon::Info),
+            (Page::About, "About", Icon::Download),
         ] {
-            let area = slot(offset);
+            let area = slot(page as usize);
+            let weight = (1. - (t - page as u8 as f32).abs()).max(0.);
             let h = hit(ui, area, name, true);
             let enabled = !self.closing;
             let selected = self.page == page;
@@ -106,7 +103,7 @@ impl Dialog {
                 self.page = page;
             }
         }
-        if self.tab_position != self.page as u8 as f32 * 0.5 {
+        if self.tab_position != target {
             ctx.request_repaint();
         }
     }
@@ -142,11 +139,18 @@ impl App {
             {
                 self.load(ctx, path);
             }
-            self.keys(ctx, frame, now);
+            if !ctx.egui_wants_keyboard_input()
+                || !self
+                    .model
+                    .as_ref()
+                    .is_some_and(|m| m.tools.section() && m.tools.editing)
+            {
+                self.keys(ctx, frame, now);
+            }
         }
         let stage = rect(1., 64., r.width() - 2., r.height() - 82.);
         if self.model.is_some() {
-            self.viewer(&ui, stage, now, dt);
+            self.viewer(&mut ui, stage, now, dt);
         } else {
             self.welcome(&ui, stage, dt);
         }
@@ -197,9 +201,10 @@ impl App {
                 self.job = None
             } else if self.alert.is_some() {
                 self.alert = None
-            } else {
+            } else if !self.model.as_mut().is_some_and(|m| m.tools.escape()) {
                 self.camera.stop();
             }
+            return;
         }
         if ctrl && key(Key::O) {
             self.browse(ctx);
@@ -233,6 +238,27 @@ impl App {
         if ctrl {
             return;
         }
+        if key(Key::S) {
+            self.model.as_mut().unwrap().tools.toggle_section()
+        }
+        if key(Key::M) {
+            self.toggle_measure()
+        }
+        if self.model.as_ref().is_some_and(|m| m.tools.section())
+            && ctx.memory(|m| m.has_focus(Id::unique("cut-slider")))
+            && [
+                Key::ArrowLeft,
+                Key::ArrowRight,
+                Key::ArrowUp,
+                Key::ArrowDown,
+                Key::Home,
+                Key::End,
+            ]
+            .into_iter()
+            .any(key)
+        {
+            return;
+        }
         if key(Key::G) {
             self.grid = !self.grid
         }
@@ -254,7 +280,7 @@ impl App {
             }
         }
         if key(Key::R) {
-            self.camera.spin = !self.camera.spin;
+            self.toggle_spin();
         }
         if key(Key::F) {
             self.fit(now)
@@ -294,6 +320,16 @@ impl App {
                 .scale(if key(Key::Minus) { -0.20 } else { 0.20 }, V::ZERO);
         }
     }
+    fn toggle_measure(&mut self) {
+        self.camera.stop();
+        self.model.as_mut().unwrap().tools.toggle_measure();
+    }
+    fn toggle_spin(&mut self) {
+        if self.model.as_ref().is_some_and(|m| m.tools.measuring()) {
+            self.toggle_measure();
+        }
+        self.camera.spin = !self.camera.spin;
+    }
     fn fit(&mut self, now: f64) {
         self.camera.go(
             Pose {
@@ -317,7 +353,7 @@ impl App {
         self.alert = None;
         self.dialog = Some(Dialog {
             page,
-            tab_position: page as u8 as f32 * 0.5,
+            tab_position: page as u8 as f32,
             visible: page,
             fade: 1.,
             alpha: 0.,
@@ -473,6 +509,7 @@ impl App {
                 ..Default::default()
             },
             t >= 1. && !tilting,
+            gpu::Probe::default(),
         );
         let y = center_y + span * 1.32 + 28.;
         let p = ui.painter();
@@ -506,45 +543,71 @@ impl App {
         }
     }
 
-    fn viewer(&mut self, ui: &Ui, r: Rect, now: f64, dt: f32) {
+    fn viewer(&mut self, ui: &mut Ui, r: Rect, now: f64, dt: f32) {
         let ctx = ui.ctx();
         let compact = r.width() < 612.;
         let anchor = r.center() - vec2(0., if compact { 2. } else { 25. });
+        let model = self.model.as_mut().unwrap();
+        let measuring = model.tools.measuring();
+        let mut probe = gpu::Probe::default();
+        let mut cursor = None;
+        if locked(ui) || !measuring || model.tools.points[0].is_none() {
+            model.handles = Handles::default();
+        }
         if !locked(ui) {
             let response = ui.interact(r, ui.make_persistent_id("canvas"), Sense::click_and_drag());
             response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "3D model"));
             let d = response.drag_delta();
             let shift = ctx.input(|i| i.modifiers.shift);
-            if response.dragged() {
+            if model.handles.interact(&response, shift, &mut probe) {
                 self.camera.stop();
-                ctx.set_cursor_icon(CursorIcon::Grabbing);
-                if response.dragged_by(PointerButton::Secondary)
-                    || response.dragged_by(PointerButton::Middle)
-                    || shift
-                {
-                    self.camera.pose.pan += V::new(d.x, d.y);
-                } else {
-                    self.camera.pose.orbit(V::new(d.x, d.y) * 0.007);
-                }
-            }
-            if response.double_clicked() {
-                self.fit(now)
-            }
-            if response.hovered()
-                && let Some(pt) = response.hover_pos()
-            {
-                let step = ctx.input(|i| i.smooth_scroll_delta.y * 0.004 + i.zoom_delta().ln());
-                if step.abs() > 0.00001 {
+            } else {
+                if response.dragged() {
                     self.camera.stop();
-                    let d = pt - anchor;
-                    self.camera.pose.scale(step, V::new(d.x, d.y));
+                    ctx.set_cursor_icon(CursorIcon::Grabbing);
+                    if response.dragged_by(PointerButton::Secondary)
+                        || response.dragged_by(PointerButton::Middle)
+                        || shift
+                    {
+                        self.camera.pose.pan += V::new(d.x, d.y);
+                    } else {
+                        self.camera.pose.orbit(V::new(d.x, d.y) * 0.007);
+                    }
+                }
+                if measuring && !response.dragged() {
+                    if response.hovered() {
+                        ctx.set_cursor_icon(CursorIcon::Crosshair);
+                        if model.handles.hover.is_none() && !shift {
+                            cursor = response.hover_pos()
+                        }
+                    }
+                    if response.clicked_by(PointerButton::Primary) && !shift {
+                        probe.click = response.interact_pointer_pos();
+                        self.camera.stop();
+                    }
+                } else if !measuring && response.double_clicked() {
+                    self.fit(now)
+                }
+                if response.hovered()
+                    && let Some(pt) = response.hover_pos()
+                {
+                    let step = ctx.input(|i| i.smooth_scroll_delta.y * 0.004 + i.zoom_delta().ln());
+                    if step.abs() > 0.00001 {
+                        self.camera.stop();
+                        let d = pt - anchor;
+                        self.camera.pose.scale(step, V::new(d.x, d.y));
+                    }
                 }
             }
             if self.camera.advance(now, dt) {
                 ctx.request_repaint();
             }
         }
-        let m = self.model.as_ref().unwrap();
+        let m = self.model.as_mut().unwrap();
+        let sliding = m.tools.advance(dt, self.reduced);
+        if sliding {
+            ctx.request_repaint();
+        }
         let t = if self.reduced {
             1.
         } else {
@@ -570,16 +633,97 @@ impl App {
                 0.15,
             ),
             hero: false,
+            cut: m.tools.clip(),
             tilt: V::ZERO,
         };
         let p = ui.painter();
         let settled = t >= 1.
+            && !sliding
             && !self.camera.moving()
             && !ctx.input(|i| i.pointer.any_down() || i.smooth_scroll_delta.y != 0.)
             && [view.grid, view.perspective, view.wire, view.normals]
                 .iter()
                 .all(|&v| v == 0. || v == 1.);
-        gpu::paint(p, r, &self.pipeline, view, settled);
+        let mut visible = [false; 2];
+        let mut snap_available = false;
+        let mut guides = None;
+        let mut diameter = None;
+        if let Ok(mut render) = self.pipeline.lock() {
+            let size = V::new(r.width(), r.height());
+            let (hit, visibility) = render.feedback(view, size);
+            snap_available =
+                measuring && render.snap_available() && !render.guides_skipped(view, size);
+            probe.snap = snap_available && m.tools.snap;
+            visible = visibility;
+            if measuring && let Some(hit) = hit {
+                let pt = hit.point;
+                m.tools.place(pt, hit.adjust, hit.target);
+                if self.profile.is_some() {
+                    eprintln!(
+                        "Surface pick {pt:?}, distance {:?} {}",
+                        m.tools.distance(),
+                        m.tools.unit
+                    );
+                }
+            }
+            if probe.snap
+                && !locked(ui)
+                && let Some(map) = &render.guides
+                && map.view == view
+                && map.size == size
+            {
+                crate::pointer::features(r, map.clone());
+                let pos = probe.click.or(cursor).or_else(|| m.handles.drag_position());
+                let anchor = probe
+                    .adjust
+                    .or_else(|| m.handles.drag_index())
+                    .map(|index| 1 - index)
+                    .or_else(|| m.tools.points[1].is_none().then_some(0));
+                if let Some(i) = anchor
+                    && visible[i]
+                    && let (Some(from), Some(group)) = (m.tools.points[i], m.tools.groups[i])
+                    && let Some(opposite) = map.opposite(from, group)
+                {
+                    let pt = r.center() + vec2(opposite.pos.x, opposite.pos.y);
+                    let area = Rect::from_center_size(pt, vec2(22., 22.));
+                    crate::pointer::control(area, Id::unique("diameter-target"));
+                    let over = pos.is_some_and(|p| area.contains(p));
+                    diameter = Some((view.project(from).0, opposite, over));
+                }
+                if let Some(pt) = pos.filter(|pt| r.contains(*pt)) {
+                    let delta = pt - r.center();
+                    let target = if let Some((_, target, true)) = diameter {
+                        Some(target)
+                    } else {
+                        map.nearest(V::new(delta.x, delta.y))
+                    };
+                    if let Some(target) = target {
+                        if probe.click.is_some() {
+                            probe.target = Some(target)
+                        }
+                        guides = Some((map.clone(), target));
+                    }
+                }
+            }
+        }
+        gpu::paint(
+            p,
+            r,
+            &self.pipeline,
+            view,
+            settled,
+            gpu::Probe {
+                points: m.tools.points,
+                ..probe
+            },
+        );
+        if let Some((map, target)) = guides {
+            inspection::guide(p, r, &map, target)
+        }
+        if let Some((from, target, over)) = diameter {
+            inspection::diameter_guide(ui, r, from, target.pos, over);
+        }
+        m.handles.paint(ui, r, view, &m.tools, visible);
         let mut y = r.top() + 25.;
         if r.width() < 612. {
             let name = m.path.file_name().unwrap_or_default().to_string_lossy();
@@ -594,7 +738,14 @@ impl App {
             SECOND,
             r.width() - 160.,
         );
-        label(p, pos2(26., y + 23.), &m.triangles, font(13.), QUIET);
+        label(
+            ui.painter(),
+            pos2(26., y + 23.),
+            &m.triangles,
+            font(13.),
+            QUIET,
+        );
+        inspection::panels(ui, r, &mut m.tools, y + 48., snap_available);
         self.axes(ui, pos2(r.right() - 69., r.top() + 66.), now);
         self.toolbar(ui, r, now);
     }
@@ -660,12 +811,15 @@ impl App {
         }
     }
     fn toolbar(&mut self, ui: &Ui, r: Rect, now: f64) {
-        let w = 402.;
+        let w = 504.;
         let b = Rect::from_center_size(pos2(r.center().x, r.bottom() - 37.), vec2(w, 58.));
         let p = ui.painter();
         p.rect_filled(b.translate(vec2(0., 5.)), 19., C::from_black_alpha(44));
         panel(p, b, 19.);
-        for x in [154., 298.] {
+        if !locked(ui) {
+            ui.interact(b, ui.scope_id().with("toolbar-bg"), Sense::click_and_drag());
+        }
+        for x in [154., 298., 400.] {
             line(
                 p,
                 b.min + vec2(x, 16.),
@@ -728,13 +882,32 @@ impl App {
             },
             Look::Tool(self.camera.spin),
         ) {
-            self.camera.spin = !self.camera.spin
+            self.toggle_spin();
         }
-        if tool(303., "fit", "Fit model  ·  F", Icon::Fit, Look::Action) {
+        let tools = &mut self.model.as_mut().unwrap().tools;
+        if tool(
+            307.,
+            "section",
+            "Section  ·  S",
+            Icon::Section,
+            Look::Tool(tools.section()),
+        ) {
+            tools.toggle_section();
+        }
+        if tool(
+            353.,
+            "measure",
+            "Measure  ·  M",
+            Icon::Measure,
+            Look::Tool(tools.measuring()),
+        ) {
+            self.toggle_measure();
+        }
+        if tool(405., "fit", "Fit model  ·  F", Icon::Fit, Look::Action) {
             self.fit(now)
         }
         if tool(
-            350.,
+            452.,
             "reset",
             "Reset view  ·  Home",
             Icon::Reset,
@@ -742,11 +915,19 @@ impl App {
         ) {
             self.camera.go(Pose::default(), now, self.reduced)
         }
-        if r.width() > 886. {
+        if r.width() > 1020. {
             label(
                 p,
                 pos2(26., b.center().y),
-                "Drag to orbit    ·    Scroll to zoom",
+                if self
+                    .model
+                    .as_ref()
+                    .is_some_and(|m| m.tools.points[0].is_some())
+                {
+                    "Drag A or B to adjust"
+                } else {
+                    "Drag to orbit    ·    Scroll to zoom"
+                },
                 font(13.),
                 QUIET,
             );
@@ -923,6 +1104,29 @@ impl App {
             about(&ui, &self.updates, x, y, width);
             #[cfg(not(feature = "portable"))]
             store_about(&ui, x, y, width);
+        } else if dialog.visible == Page::Units {
+            if let Some(unit) = unit_choices(&ui, x, y, width, self.default_unit) {
+                match crate::inspection::save_unit(unit) {
+                    Ok(()) => {
+                        self.default_unit = unit;
+                        if let Some(model) = &mut self.model {
+                            model.tools.set_default_unit(unit);
+                            model.size = model.tools.dimensions();
+                        }
+                        self.alert = None;
+                    }
+                    Err(_) => {
+                        self.alert = Some((
+                            "Could not save the unit preference.".into(),
+                            ctx.input(|i| i.time),
+                        ))
+                    }
+                }
+                ctx.request_repaint();
+            }
+            if let Some((error, _)) = &self.alert {
+                fit(p, pos2(x, y + 435.), error, font(13.), BAD, width);
+            }
         } else if dialog.visible == Page::Files {
             para(
                 p,
@@ -1098,12 +1302,13 @@ impl App {
                 ),
                 ("Mesh edges  /  normals", "W   /   N"),
                 ("Grid  /  perspective  /  rotate", "G   /   P   /   R"),
+                ("Section  /  measure  /  cancel", "S   /   M   /   Esc"),
                 ("Settings  /  controls", "Ctrl+,   /   F1"),
             ]
             .iter()
             .enumerate()
             {
-                let cy = y + 133. + i as f32 * 29.;
+                let cy = y + 131. + i as f32 * 26.5;
                 label(p, pos2(x, cy), action, font(14.), SECOND);
                 right(p, pos2(b.right() - 27., cy), shortcut, bold(14.), FG);
             }
@@ -1128,6 +1333,71 @@ impl App {
             ctx.request_repaint();
         }
     }
+}
+
+fn unit_choices(ui: &Ui, x: f32, y: f32, width: f32, current: &str) -> Option<&'static str> {
+    let p = ui.painter();
+    label(p, pos2(x, y + 139.), "Default units", bold(18.), FG);
+    para(
+        p,
+        pos2(x, y + 160.),
+        "Choose how to label measurements in files without units, such as STL. This won’t rescale the model.",
+        font(14.),
+        SECOND,
+        width,
+    );
+    let mut choice = None;
+    let w = (width - 10.) * 0.5;
+    for (i, (name, suffix)) in crate::inspection::UNITS.into_iter().enumerate() {
+        let area = rect(
+            x + (i % 2) as f32 * (w + 10.),
+            y + 217. + (i / 2) as f32 * 55.,
+            w,
+            46.,
+        );
+        let selected = current == suffix;
+        let h = hit(ui, area, name, true);
+        let enabled = !locked(ui);
+        h.response
+            .widget_info(|| WidgetInfo::selected(Role::RadioButton, enabled, selected, name));
+        let on = anim(ui.ctx(), h.response.id.with("selected"), selected, 0.15);
+        let r = area.shrink(h.down);
+        let accent = mix(SECOND, ACC, on);
+        let bg = mix(rgb(0x191f2c), rgb(0x162f3d), on);
+        p.rect_filled(r, 11., mix(bg, rgb(0x244054), h.hover * 0.5));
+        border(p, r, 11., mix(mix(LINE, rgb(0x367089), on), ACC, h.focus));
+        let dot = r.left_center() + vec2(21., 0.);
+        p.circle_stroke(dot, 7., Stroke::new(1.5, mix(QUIET, ACC, on.max(h.hover))));
+        if on > 0. {
+            p.circle_filled(dot, 3.7 * on, ACC);
+        }
+        label(
+            p,
+            r.left_center() + vec2(39., 0.),
+            name,
+            bold(14.),
+            mix(FG, ACC, on),
+        );
+        right(
+            p,
+            r.right_center() - vec2(15., 0.),
+            suffix,
+            font(14.),
+            accent,
+        );
+        if enabled && h.response.clicked() && !selected {
+            choice = Some(suffix)
+        }
+    }
+    line(p, pos2(x, y + 392.), pos2(x + width, y + 392.), LINE, 1.);
+    label(
+        p,
+        pos2(x, y + 414.),
+        "3MF uses millimeters. GLB and glTF use meters.",
+        font(13.),
+        SECOND,
+    );
+    choice
 }
 
 // Separate projected ends in opposite pairs. At exact alignment the hidden

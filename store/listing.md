@@ -4,29 +4,33 @@ English (United States) · Almantix · Windows desktop · x64 · [Support](https
 
 ## Short description
 
-Inspect 3D models on your PC. Check dimensions, examine triangle edges and view surface normals in eight common formats.
+A lightning-fast 3D viewer for Windows, written in Rust. Works offline. No account required.
 
 ## Description
 
-Drop a model into Facet to see it from every angle. Orbit with a drag, zoom toward a detail or click an axis to line up a front, side or top view. Dimensions and triangle count stay in the corner while you work.
+The spiral vase in our screenshots has over a million triangles. Written in Rust, Facet runs natively on Windows and uses your GPU for smooth rotation and zoom.
 
-Checking a part before printing? Open an STL or 3MF, turn on the grid and inspect the triangles along a curve. Press F5 to reload the file after your next export. Open another window to compare designs side by side.
+No account required. No sign-in. Works offline. Facet opens your models locally and never uploads them.
 
-Facet opens STL, OBJ, GLB, glTF, PLY, OFF, VTK and 3MF models. It can also read compressed STL.GZ and OBJ.GZ files. For models with separate materials and textures, keep the companion files in the model folder.
+Drop in a model and see its dimensions and triangle count right away. Drag to orbit, scroll toward a detail, or click an axis for a straight-on view. Press W to see how the triangles follow a curve or N to inspect surface normals.
 
-Models stay on your PC. You can work offline without a Facet account.
+Checking a part before printing? Open an STL or 3MF straight from File Explorer. After your next export, press F5 to reload the file. Open a second window to compare revisions side by side.
 
-Facet is a viewer. It previews static geometry and basic materials. Editing, slicing, STEP files, point clouds and animation playback are outside its scope. STL measurements use the model's original units.
+Facet opens STL, OBJ, GLB, glTF, PLY, OFF, VTK and 3MF models. Open compressed STL.GZ and OBJ.GZ files directly, or preview the model parts in a Bambu Studio 3MF project. For models with separate materials and textures, keep the companion files in the model folder.
 
-The same viewing features are available in a free portable edition on GitHub. Purchasing this edition supports development and gives you Microsoft Store installation and updates.
+Facet is a viewer. It previews static geometry and basic materials. Editing, slicing, STEP files, point clouds and animation playback are outside its scope. STL files omit units. Facet defaults to millimeters. Choose a different label in Settings without rescaling the coordinates.
+
+The same viewing features are available in a free portable edition on GitHub. A one-time purchase supports development and includes Microsoft Store installation and automatic updates.
 
 ## Features
 
-- Inspect shaded surfaces, triangle edges and surface normals.
-- Switch between perspective and orthographic views.
-- Check dimensions and triangle count as you navigate.
-- Reload a revised file with F5 or compare models in separate windows.
-- Open models directly from File Explorer.
+- Open models offline with native, GPU-accelerated rendering. No account required.
+- Check dimensions and triangle count while you orbit, pan and zoom.
+- Measure distances and circular diameters with edge and corner snapping.
+- Explore cross-sections along three axes with an adjustable cutting plane.
+- Inspect triangle edges and surface normals in perspective or orthographic views.
+- Reload your latest export with F5 or compare revisions in separate windows.
+- Preview 3MF assemblies and open compressed STL.GZ and OBJ.GZ files directly.
 
 ## Requirements
 
@@ -38,7 +42,7 @@ The same viewing features are available in a free portable edition on GitHub. Pu
 
 ## Screenshot captions
 
-1. Check the size and triangle count of a spiral vase with over a million triangles.
+1. Inspect 1,048,576 triangles with the model dimensions in view.
 2. Use surface normals to inspect the curves of the same model.
 3. View the triangles of a colored PLY mesh from above.
 4. Orbit the ring to see its vertex colors and changing profile.

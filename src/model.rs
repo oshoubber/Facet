@@ -1,6 +1,9 @@
 //! CPU-side imports. Positions stay in source units. A flat STL needs only
 //! one 16-byte stream, with no vertex hashing or second copy for upload.
-use crate::scene;
+use crate::{
+    scene,
+    stl::{self, vector},
+};
 mod material;
 mod ply;
 mod poly;
@@ -278,24 +281,12 @@ fn binary(
             .read_exact(data)
             .map_err(|_| "Incomplete STL triangle data.")?;
         for t in data.as_chunks::<50>().0 {
-            let f = |i: usize| f32::from_le_bytes(t[i..i + 4].try_into().unwrap());
-            let p = |i: usize| Vec3::new(f(i), f(i + 4), f(i + 8));
-            m.triangle([p(12), p(24), p(36)], None)?;
+            m.triangle(stl::vertices(t), None)?;
         }
     }
     m.finish()
 }
 
-fn vector(mut words: std::str::SplitAsciiWhitespace<'_>) -> Result<Vec3> {
-    let mut scalar = || {
-        words
-            .next()
-            .and_then(|s| s.parse::<f32>().ok())
-            .filter(|f| f.is_finite())
-            .ok_or("Invalid vertex.")
-    };
-    Ok(Vec3::new(scalar()?, scalar()?, scalar()?))
-}
 fn lookup<T: Copy>(values: &[T], word: &str) -> Result<T> {
     let i = word.parse::<i32>().map_err(|_| "Invalid OBJ index.")? as i64;
     let index = if i < 0 {

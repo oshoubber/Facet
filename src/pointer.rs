@@ -9,6 +9,7 @@ struct Regions {
     items: Vec<(Rect, Id)>,
     dial: Option<(Pos2, f32)>,
     tilt_pending: bool,
+    features: Option<(Rect, std::sync::Arc<crate::snap::Map>)>,
 }
 impl Regions {
     fn position(&self, packed: LPARAM) -> Pos2 {
@@ -26,6 +27,21 @@ impl Regions {
             .rev()
             .find(|(r, _)| r.contains(p))
             .map(|(_, id)| *id)
+            .or_else(|| {
+                let (r, map) = self.features.as_ref()?;
+                if !r.contains(p) {
+                    return None;
+                }
+                let delta = p - r.center();
+                let target = map.nearest(glam::Vec2::new(delta.x, delta.y))?;
+                // Repaint only on entering/leaving a feature or changing
+                // the suggested target. A fixed corner stays asleep.
+                Some(Id::unique((
+                    "snap",
+                    target.corner,
+                    target.pos.round().to_array().map(|v| v as i32),
+                )))
+            })
             .or_else(|| self.dial_offset(p).map(|_| Id::unique("welcome-dial")))
     }
 }
@@ -74,6 +90,7 @@ pub fn begin(scale: f32) {
         s.building.scale = scale;
         s.building.items.clear();
         s.building.dial = None;
+        s.building.features = None;
         s.building.tilt_pending = false;
     })
 }
@@ -87,6 +104,9 @@ pub fn dial(center: Pos2, radius: f32) -> glam::Vec2 {
 }
 pub fn tilt_pending() {
     STATE.with_borrow_mut(|s| s.building.tilt_pending = true)
+}
+pub fn features(rect: Rect, map: std::sync::Arc<crate::snap::Map>) {
+    STATE.with_borrow_mut(|s| s.building.features = Some((rect, map)))
 }
 pub fn control(rect: Rect, key: Id) {
     STATE.with_borrow_mut(|s| s.building.items.push((rect, key)))

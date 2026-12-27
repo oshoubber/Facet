@@ -1,6 +1,6 @@
 Facet third-party notices
 Cargo target x86_64-pc-windows-msvc
-Cargo.lock SHA-256 890BB2868E8924B2E860223116118E6A3930399992678F6DD1D694869BCABB79
+Cargo.lock SHA-256 19AB1357289C5584F17EC2453733A46BEFECCF9D448FFB0F288B3015CA492D3F
 
 The Cargo inventory includes normal and build dependencies for this target.
 License expressions are from package metadata. Notices that differ only in spacing are shared.

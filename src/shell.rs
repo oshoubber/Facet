@@ -386,6 +386,13 @@ unsafe extern "system" fn window_proc(
                 }
             }
             WM_MOUSELEAVE | WM_KILLFOCUS if !state.pressed => pointer::leave(),
+            WM_LBUTTONUP if !state.pressed => {
+                // A fast drag can end between delivered motion events.
+                // Sync the final client pixel before egui releases the handle.
+                if let Some(pos) = pointer::sync(Some(lparam)) {
+                    DefSubclassProc(hwnd, WM_MOUSEMOVE, 0, pos);
+                }
+            }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_MOUSEWHEEL
             | WM_MOUSEHWHEEL | SYNC_POINTER => {
                 // Flush the exact position before winit dispatches a click or a

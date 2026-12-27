@@ -66,7 +66,7 @@ foreach($file in 'Plate.glb','Plate.gltf','Pyramid.obj','ASCII.stl','Broken.stl'
             Send-FacetKey 36
             Send-FacetKey 80
             Save-FacetView perspective
-            Invoke-FacetClick 481 697
+            Invoke-FacetAction 'Normals  ·  N'
             Save-FacetView normals
             Send-FacetKey 51
             Save-FacetView top
